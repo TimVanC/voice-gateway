@@ -21,6 +21,17 @@ on:
     - cron: '3 20 * * *'
     - cron: '3 21 * * *'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: >-
+          "check" runs the daily check and emails the full report.
+          "sendgrid-diagnostics" instead runs src/monitor/sendgrid-diagnostics.js,
+          which answers "SendGrid returned 202, so why did no email arrive?"
+          (per-day delivered vs bounced/dropped, suppression-list entries with
+          SendGrid's reason, sender authentication). Addresses are masked.
+        type: choice
+        default: check
+        options: [check, sendgrid-diagnostics]
 
 permissions:
   contents: read
@@ -39,7 +50,11 @@ jobs:
         env:
           SCHEDULE: ${{ github.event.schedule }}
           EVENT: ${{ github.event_name }}
+          MODE: ${{ inputs.mode }}
         run: |
+          if [ "$EVENT" != "schedule" ] && [ "$MODE" = "sendgrid-diagnostics" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "diag=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$EVENT" != "schedule" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -62,17 +77,17 @@ jobs:
         run: gh workflow enable daily-check.yml
 
       - name: Checkout repo
-        if: steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.run == 'true' || steps.guard.outputs.diag == 'true'
         uses: actions/checkout@v6
 
       - name: Set up Node
-        if: steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.run == 'true' || steps.guard.outputs.diag == 'true'
         uses: actions/setup-node@v6
         with:
           node-version: '20'
 
       - name: Install dependencies
-        if: steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.run == 'true' || steps.guard.outputs.diag == 'true'
         run: npm install
 
       - name: Run daily check
@@ -94,3 +109,10 @@ jobs:
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           TRANSFER_PHONE_NUMBER: ${{ secrets.TRANSFER_PHONE_NUMBER }}
         run: node src/monitor/daily-check.js
+
+      - name: SendGrid delivery diagnostics
+        if: steps.guard.outputs.diag == 'true'
+        env:
+          SENDGRID_API_KEY: ${{ secrets.SENDGRID_API_KEY }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+        run: node src/monitor/sendgrid-diagnostics.js 14
