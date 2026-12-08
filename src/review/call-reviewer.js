@@ -368,7 +368,14 @@ async function upsertTickets(pool, callRowId, findings) {
  * Review one call by its calls.id. Never throws.
  * @returns {{skipped?: boolean, reason?: string, review?: object, tickets?: object[]}}
  */
-async function reviewCall(callRowId, { force = false, log = console } = {}) {
+const reviewsInFlight = new Set(); // a recording can arrive twice (callback and poll): one review per call at a time
+async function reviewCall(callRowId, opts = {}) {
+  const id = String(callRowId);
+  if (reviewsInFlight.has(id)) return { skipped: true, reason: 'a review of this call is already running' };
+  reviewsInFlight.add(id);
+  try { return await reviewCallOnce(callRowId, opts); } finally { reviewsInFlight.delete(id); }
+}
+async function reviewCallOnce(callRowId, { force = false, log = console } = {}) {
   const pool = callDb.getPool();
   if (!pool) return { skipped: true, reason: 'no DATABASE_URL' };
   if (!getClient()) return { skipped: true, reason: 'no ANTHROPIC_API_KEY' };

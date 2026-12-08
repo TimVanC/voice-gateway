@@ -602,12 +602,22 @@ class RelaySession {
     }
     const endedAt = Date.now();
     const recordingWanted = this.record && this.twilioClient && this.twilioAuth && this.callSid;
-    await saveCallToDb(data, currentState, {
+    const saved = await saveCallToDb(data, currentState, {
       callId, twilioCallSid: this.callSid, callerNumber: this.callerNumber, wasTransferred: this.transferRequested,
       startedAt: this.startedAt, endedAt,
       environment: process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || 'local',
       transcript: this.transcript.turns(),
     }).catch((err) => console.error('❌ Call DB save rejected unexpectedly:', err.message));
+    // Call review (CALL_REVIEW=on). With a recording, the review waits for the transcript taken from it
+    // (src/utils/twilio-recording.js starts it); this timer is the fallback if no recording ever arrives.
+    // Without a recording the server's own transcript is reviewed. A reviewed call is never reviewed twice.
+    if (saved && saved.id) {
+      const reviewer = require('./review/call-reviewer');
+      if (reviewer.enabled) {
+        const t = setTimeout(() => reviewer.reviewCall(saved.id).catch(() => {}), recordingWanted ? 120000 : 0);
+        if (typeof t.unref === 'function') t.unref();
+      }
+    }
     if (recordingWanted) {
       // Belt and braces: Twilio's "recording ready" callback once went to the
       // wrong host (staging's PUBLIC_BASE_URL pointed at production, Nov 4

@@ -109,9 +109,16 @@ async function ingestTwilioRecording({ recordingUrl, callSid, accountSid, authTo
   const saved = await saveRecordingTracks(callRowId, { caller: pcm16ToMuLaw(caller), ava: pcm16ToMuLaw(ava) }, source);
   // The transcript is then taken from the recording itself: what was on the line, not what was meant to be.
   if (saved && saved.success) {
+    // The review (CALL_REVIEW=on) reads the transcript back from Neon, so it runs once the transcript
+    // from the recording is in place, or has failed. A call already reviewed is skipped.
+    const review = () => {
+      const reviewer = require('../review/call-reviewer');
+      if (reviewer.enabled) reviewer.reviewCall(callRowId).catch(() => {});
+    };
     transcribeAndStore(callRowId, { caller, ava }, callDb)
       .then((r) => console.log(r.ok ? `📝 Transcript of call ${callRowId} taken from the recording (${r.turns} turns, ${r.echoes} echo(es) of Ava on the caller's line)` : `📝 Transcript of call ${callRowId} left as the server kept it (${r.reason})`))
-      .catch((err) => console.error(`❌ Recording transcript failed for call ${callRowId}: ${err.message}`));
+      .catch((err) => console.error(`❌ Recording transcript failed for call ${callRowId}: ${err.message}`))
+      .then(review);
   }
   return { ok: Boolean(saved && saved.success), callRowId, seconds: Math.round(caller.length / 8000), saved };
 }
