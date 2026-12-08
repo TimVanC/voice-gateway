@@ -15,6 +15,9 @@
 
 const callDb = require('../utils/call-db');
 const script = require('../scripts/rse-script');
+const { SPELL_QUESTION } = require('../name-spelling');
+const { EMAIL_SPELL_QUESTION } = require('../email-spelling');
+const SYSTEM_HELP_LINE = 'No problem, I can help narrow it down. Does air blow out of vents, or do you have radiators or baseboards?'; // src/relay-brain.js
 
 const ENABLED = (process.env.CALL_REVIEW || '').toLowerCase() === 'on';
 const MODEL = process.env.CALL_REVIEW_MODEL || 'claude-sonnet-5-5';
@@ -80,11 +83,53 @@ function scriptSummary() {
   ].join('\n');
 }
 
-const SYSTEM_PROMPT = [
+/**
+ * The script of the ConversationRelay version of Ava (src/relay-brain.js), which asks about the problem
+ * first, has no routine safety question and asks callers to spell what it is unsure of. A call taken by
+ * it is reviewed against this, not against the older script above (Tim's decisions, Nov-Dec 2026).
+ */
+function relayScriptSummary() {
+  const d = script.DETAILS || {};
+  const detailLines = Object.entries(d).map(([intent, prompts]) =>
+    `  ${intent}: ${Object.values(prompts || {}).filter((v) => typeof v === 'string').map((v) => `"${v}"`).join(' / ')}`);
+  return [
+    'Ava is an intake assistant: she collects a lead and ends the call. She never books, quotes, diagnoses or troubleshoots, and never promises a time.',
+    '',
+    'The script, in order. A question whose answer the caller already gave is skipped, so a caller who says a lot up front is asked little:',
+    `1. Greeting: "${script.GREETING.primary}"`,
+    '2. Intent: HVAC service (a problem with heating/cooling), HVAC installation or upgrade (new equipment), generator (service or new), the Energy Efficiency Program, a maintenance membership / Home Comfort Plan, an existing project, or out of scope (solar, plumbing, water heaters, electrical: a polite decline, then "Is there anything with heating, cooling, or a generator I can help with?"). A billing question, a vendor or any other matter for the office is taken as a message: what it is about, availability, name and number only.',
+    `   When unclear: "${script.INTENT_PROMPTS.unclear}"`,
+    '3. Details for the branch, straight after the intent (the problem comes before the caller\'s contact details):',
+    ...detailLines,
+    `   A caller who does not know the system type, or whose answer could not be understood, is asked once: "${SYSTEM_HELP_LINE}" A description ("a big gray cylinder with pipes", "vents in the floor", "old radiators") is then answered with the likely system ("That sounds like a boiler.", "That sounds like a boiler or a water heater.") and saved as a guess, with the caller's words in a note; a caller who still does not know gets "No problem, the team can sort that out." and the system type is saved as unknown. None of this is diagnosing or improvising.`,
+    `4. Availability: "${script.AVAILABILITY.ask}"`,
+    `5. Name: "${script.CALLER_INFO.name}". Only when the last name is uncommon or could be heard several ways: "${SPELL_QUESTION}", asked at most twice. Ava does NOT read the letters back and does not confirm the spelling; she says "Thank you." and goes on. A caller who spells the name without being asked is not asked again.`,
+    `6. Phone: "${script.CALLER_INFO.phone}"`,
+    `7. Email: "${script.CALLER_INFO.email.primary}", optional. Only when the part before the at sign is not made of everyday words: "${EMAIL_SPELL_QUESTION}", at most twice.`,
+    `8. Service address: "${script.ADDRESS.ask}", then the town and the zip code if they were not given.`,
+    `9. Recap: "${script.CONFIRMATION.intro}" then the captured fields in a spoken form (the phone number digit by digit, a spelled name or email as "last name as you spelled it" / "email as you spelled it, at gmail dot com"), then "Did I get all that right?" or "${script.CONFIRMATION.verify}". A correction is applied and only the corrected field is read back ("Got it. The email is ... Is everything else correct?").`,
+    `10. After the caller confirms: "${script.CLOSE.anything_else}". A "no" leads to the close; a real question gets a brief answer.`,
+    `11. Close: "${script.CLOSE.goodbye}" Then Ava hangs up.`,
+    '',
+    'There is NO routine safety question. Its absence is never a finding. Only when the caller mentions smoke, a gas smell, sparks, fire, a burning smell or a carbon monoxide alarm: if it is happening now Ava says the 911 line and ends the call; if it was earlier or unclear she asks once "Just to be safe, is there any smoke, gas smell, or sparks right now?". A hazard the caller clearly described as happening now that did not get the 911 line is a high-severity safety_handling finding.',
+    'Ava says no filler between questions ("Okay", "Got it", "Sorry to hear that"): going straight to the next question is correct.',
+    'Ava answers a caller\'s question in one or two sentences and then asks her pending question again. These answers are scripted facts, not improvisation: office hours (Monday to Friday 9 to 5, Saturday 9 to noon, closed Sunday); Home Comfort Plan prices ($31.25 a month or $375 a year for one unit, rising with the number of units) and the Generator Service Plan ($275 a year); that she is an AI assistant; that she cannot give a time and the team will be in touch; that she does not have information on the service area, warranty, brands or financing and the team can confirm it.',
+    'Other scripted lines: "Sure, take your time." when the caller asks her to wait; a repeated question after "what was that?"; "No problem." after a declined or unknown answer; after two failed tries at one question she moves on without it and leaves a note for the office; after several failed turns in a row she offers a transfer; a caller who cannot stay on the line is promised a call back and the call ends.',
+    '',
+    'Transfers: pressing 0, or asking in words for a person, gets "Sure, one moment while I connect you." and a transfer. A complaint, a price question or a plain "yes" is not a request for a person.',
+    'A different wording of the same question is fine; a line that changes the meaning (offers troubleshooting, promises a callback time, invents a service or a price) is not.',
+    '',
+    'About this transcript: it was taken from the recording of the call. Notes in square brackets are from the transcriber, not spoken: "[cut off here. The full line was: ...]" marks a line of Ava\'s that the caller\'s side interrupted (a cut_off finding only if the caller then missed the question or Ava did not say it again); "[Not the caller: Ava\'s own voice echoing ...]" is line echo and never a caller answer; "[Not on the recording. ...]" is a line that was sent but not spoken. Ava repeating a cut-off line once is the designed recovery, not a repeated question.',
+  ].join('\n');
+}
+
+const isRelayCall = (call) => Boolean(call && call.intake_json && call.intake_json._brain === true);
+
+const systemPrompt = (summary) => [
   'You are the QA reviewer for Ava, the phone intake assistant of RSE Energy Group (HVAC, generators, an Energy Efficiency Program and maintenance memberships in New Jersey).',
   'You get one finished call: the transcript as Ava heard and said it, and the intake row Ava saved. Compare them with the script below and report discrepancies an engineer should fix.',
   '',
-  scriptSummary(),
+  summary,
   '',
   'Rules for findings:',
   '- Report only what the evidence shows. Cite the turn numbers. Do not guess at what the caller meant beyond what they said.',
@@ -103,6 +148,8 @@ const SYSTEM_PROMPT = [
   '{"verdict": "clean" | "issues", "summary": "one or two sentences on how the call went", "findings": [{"category": "...", "key": "...", "severity": "high" | "medium" | "low", "title": "...", "what_happened": "...", "expected": "...", "turns": [1, 2], "fix_area": "..."}]}',
   'An uneventful call is {"verdict": "clean", "summary": "...", "findings": []}.',
 ].join('\n');
+const SYSTEM_PROMPT = systemPrompt(scriptSummary());
+const RELAY_SYSTEM_PROMPT = systemPrompt(relayScriptSummary());
 
 // ---------------------------------------------------------------------------
 // Loading the call
@@ -232,13 +279,13 @@ function cleanFinding(f) {
   };
 }
 
-async function askModel(userPrompt) {
+async function askModel(userPrompt, relay = false) {
   const client = getClient();
   if (!client) throw new Error('ANTHROPIC_API_KEY is not set');
   const response = await client.messages.create({
     model: MODEL,
     max_tokens: MAX_TOKENS,
-    system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
+    system: [{ type: 'text', text: relay ? RELAY_SYSTEM_PROMPT : SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content: userPrompt }],
   });
   const text = (response.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
@@ -339,7 +386,7 @@ async function reviewCall(callRowId, { force = false, log = console } = {}) {
       return { skipped: true, reason: 'too short' };
     }
 
-    const review = await askModel(buildUserPrompt(call, turns, await loadOpenTickets(pool)));
+    const review = await askModel(buildUserPrompt(call, turns, await loadOpenTickets(pool)), isRelayCall(call));
     await storeReview(pool, callRowId, review);
     const tickets = await upsertTickets(pool, callRowId, review.findings);
     const opened = tickets.filter((t) => t.inserted).length;
@@ -472,6 +519,9 @@ module.exports = {
   CALL_LOG_URL,
   CATEGORIES,
   SYSTEM_PROMPT,
+  RELAY_SYSTEM_PROMPT,
+  isRelayCall,
+  askModel,
   buildUserPrompt,
   loadCall,
   parseJson,

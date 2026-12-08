@@ -34,7 +34,7 @@ async function main() {
   if (show) {
     const loaded = await reviewer.loadCall(pool, Number(show));
     if (!loaded) { console.error(`no call ${show}`); process.exit(1); }
-    console.log('--- SYSTEM ---\n' + reviewer.SYSTEM_PROMPT + '\n--- USER ---\n' + reviewer.buildUserPrompt(loaded.call, loaded.turns));
+    console.log('--- SYSTEM ---\n' + (reviewer.isRelayCall(loaded.call) ? reviewer.RELAY_SYSTEM_PROMPT : reviewer.SYSTEM_PROMPT) + '\n--- USER ---\n' + reviewer.buildUserPrompt(loaded.call, loaded.turns));
     await callDb.closePool();
     return;
   }
