@@ -106,6 +106,19 @@ const f = (k, v) => ({ k, v });
     check('a caller who names it, even unsure, is not quizzed', [has(o.say, 'vents'), brain.getData().details.systemType], [false, 'furnace']);
   }
 
+  {
+    // Call 2802: the answer arrived as two turns, and the second (a question) cut the helping question off.
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service')] }, { flags: ['unclear'] }, { flags: ['unclear'] }, { fields: [] }]);
+    await brain.handle("I'm having an HVAC issue.");
+    let o = await brain.handle("I'm not too sure.");
+    check('unsure: the helping question', has(o.say, 'narrow it down'), true);
+    o = await brain.handle('What are some examples of what it might be?');
+    check('a question is answered, not filed as a description', [has(o.say, 'Common ones are a furnace'), has(o.say, 'vents'), has(o.say, 'pass that description')], [true, true, false]);
+    check('nothing is noted or stored yet', [brain.getData().details.systemType, brain.getData().notes.length], [null, 0]);
+    o = await brain.handle('Oh, vents, in the floor.');
+    check('then the real answer is taken', [has(o.say, 'forced-air'), has(o.say, 'symptoms')], [true, true]);
+  }
+
   console.log('\n🧪 Descriptions of every kind of system are matched to the likely one');
   {
     const rows = [

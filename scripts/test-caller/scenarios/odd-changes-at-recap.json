@@ -1,0 +1,29 @@
+{
+  "name": "odd-changes-at-recap",
+  "description": "Caller changes phone, address and day all at once when the details are read back.",
+  "callerNumber": "+19735550163",
+  "persona": {
+    "voice": "ash",
+    "silenceMs": 700,
+    "interruptible": false,
+    "instructions": "You are Victor Hale. Open with: 'My boiler is leaking water all over the basement floor.' It started this morning and it is still running. Answer only what is asked, one short sentence. At first give phone 973-555-0163, email victor at example dot com, address 12 Pine Street, Caldwell, New Jersey 07006, available Monday. When she reads everything back, say: 'No wait, use my cell, 973-555-0199, and it's actually my rental at 80 Bloomfield Avenue in Verona, 07044, and make it Tuesday afternoon.' Confirm once she has those three right. When your details are read back, confirm if right, correct what is wrong. When asked if there is anything else, say 'No, that's it, thanks.' You are on the phone: speak naturally, no stage directions. Never ask to speak to a person. When the assistant says goodbye, say 'Thanks, bye.' and nothing more. Once you have said goodbye, do not say anything else."
+  },
+  "maxCallSeconds": 420,
+  "expect": {
+    "outcome": "confirmation",
+    "fields": {
+      "intent": "hvac_service",
+      "firstName": "Victor",
+      "lastName": "Hale",
+      "phone": "9735550199",
+      "address": "80 Bloomfield",
+      "availability": "tuesday"
+    },
+    "required": [
+      "intent",
+      "firstName",
+      "lastName",
+      "phone"
+    ]
+  }
+}

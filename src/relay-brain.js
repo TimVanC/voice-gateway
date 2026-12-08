@@ -421,6 +421,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   let spellFixTurn = -1; // the caller turn at which the spelling was read back (the next turn may correct it)
   let outOfScopeTurns = 0;
   let systemHelpAsked = false; // the caller did not know the system type and was asked one helping question
+  let systemHelpRepeated = false; // ... and it was said again because the caller asked a question or talked over it
   const declined = new Set();
   const prepared = new Map(); // transcript -> promise of a model read started while the turn was still held
 
@@ -1028,7 +1029,8 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       case INTENT_TYPES.HVAC_SERVICE: {
         if (routine) return 'routine tune-up';
         const sym = symptomText();
-        const sev = d.severity && !(sym || '').toLowerCase().includes(d.severity) ? d.severity : null;
+        // "System still runs a little" already says "still running": not said twice (call 2802).
+        const sev = d.severity && !(/still running/i.test(d.severity) && /\bstill (runs?|running|works?|working|heats?|cools?|blow\w*)\b/i.test(sym || '')) && !(sym || '').toLowerCase().includes(d.severity) ? d.severity : null;
         return [sym, sev].filter(Boolean).join(', ') || null;
       }
       case INTENT_TYPES.GENERATOR: return d.generatorIssue || null;
@@ -1368,7 +1370,20 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
           intakeLog('prompt', { prompt: SYSTEM_HELP_LINE, reason: 'system_type_help' });
           return say(SYSTEM_HELP_LINE);
         }
-        const described = lettersOnly(lower.replace(new RegExp(SYSTEM_UNSURE.source, 'gi'), '')).length >= 15;
+        // "I'm not too sure." then, as a second turn, "What are some examples of what it might be?" cut
+        // the helping question off before it was spoken and was filed as a description (call 2802,
+        // Dec 8 2026). A question, a repeat request, or words spoken over Ava's line are not an answer:
+        // the examples are given and the helping question is asked once more.
+        const question = ASKS_SOMETHING.test(t.trim()) || has('asks_repeat');
+        if (!guess && !modelType && (question || overlap) && !systemHelpRepeated) {
+          systemHelpRepeated = true;
+          d.systemType = null; d.systemTypeUncertain = false;
+          declined.delete('system_type');
+          const line = `${question && !has('asks_repeat') ? 'Common ones are a furnace, a boiler, central air, or a heat pump. ' : ''}${SYSTEM_HELP_Q}`;
+          intakeLog('prompt', { prompt: line, reason: 'system_type_help_again' });
+          return say(line);
+        }
+        const described = !question && lettersOnly(lower.replace(new RegExp(SYSTEM_UNSURE.source, 'gi'), '')).length >= 15;
         declined.delete('system_type');
         d.systemTypeUncertain = true;
         if (guess) {
@@ -1578,7 +1593,8 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       case INTENT_TYPES.HVAC_SERVICE: {
         if (routine) { base = `${sys || 'Heating or cooling system'}${age}: routine maintenance tune-up requested.`; break; }
         const sym = symptomText();
-        const sev = d.severity && !(sym || '').toLowerCase().includes(d.severity) ? d.severity : null;
+        // "System still runs a little" already says "still running": not said twice (call 2802).
+        const sev = d.severity && !(/still running/i.test(d.severity) && /\bstill (runs?|running|works?|working|heats?|cools?|blow\w*)\b/i.test(sym || '')) && !(sym || '').toLowerCase().includes(d.severity) ? d.severity : null;
         const bits = [sym, sev, d.startTime ? `started ${d.startTime}` : null].filter(Boolean);
         base = `${sys ? `${sys}${d.systemTypeUncertain ? ' (caller unsure)' : ''}` : (d.systemTypeUncertain ? 'System type unknown' : 'HVAC service')}${age}: ${bits.length ? bits.join('; ') : 'problem not described'}.`;
         break;
