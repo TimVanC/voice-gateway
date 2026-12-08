@@ -148,6 +148,8 @@ const NOT_RUNNING = /\b(not|isn'?t|won'?t|doesn'?t|no longer|stopped)\s+(\w+\s+)
 // A smell the caller owns up to ("just that bit of oil smell when it fires up"), not the question's own words denied.
 const SMELL_MENTION = /\b(just|only|bit of|little|slight|some|kind of|faint|always|usual)\b[^.?!]*\b(smell|odor|odour|fumes)\b|\b(smell|odor|odour|fumes)\b[^.?!]*\b(when|sometimes|always|earlier|before|at start)\b|\b(oil|musty|dusty|burnt|funny|weird|strange) (smell|odor|odour)\b/i;
 const ROUTINE =/\b(tune[- ]?up|maintenance|check[- ]?up|cleaning|cleaned|inspection|annual (service|check)|yearly (service|check)|seasonal (service|check)|preventive|preventative|(runs?|works?|working|running) fine|nothing('?s| is) wrong|no (problems?|issues?|symptoms?))\b/i;
+const VAGUE_SMELL = /\b(smells?|smelling|odou?r)\b[^.?!]{0,30}\b(funny|weird|strange|odd|bad|off|awful|terrible|horrible)\b|\b(funny|weird|strange|odd|bad|awful|terrible|horrible)\s+(smell|odou?r)\b/i;
+const URGENT_TIME = /\b(right away|right now|asap|a\.s\.a\.p|as soon as (possible|you can|they can|someone can)|immediately|urgent(ly)?|can'?t wait|cannot wait|soon as possible|need (help|someone|somebody) now)\b/i;
 const PROBLEM = /\b(not working|isn'?t working|broken|no heat|no cool|not cool|not heat|leak|noise|won'?t|went out|is out|dead|smell)/i;
 // "Saturdays", "Mornings", "any day": plurals and the plain forms people actually say.
 const TIME_WORDS = /\b(any ?time|any ?day|every ?day|always|mornings?|afternoons?|evenings?|nights?|noon|weekdays?|weekends?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|today|tomorrow|tonight|asap|soon|now|after|before|between|a\.?m\.?|p\.?m\.?|o'?clock|all day|all week|business hours|weeks?|days?|whenever|flexible|open|free|home|around|\d)\b/i;
@@ -281,7 +283,7 @@ function titleName(v) {
 /** "It's tim harper at example dot com" -> timharper@example.com. Only a plainly spoken address; null when unsure. */
 function emailFromWords(text) {
   const t = String(text || '').toLowerCase().replace(/[,;:!?]/g, ' ').replace(/\.(\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
-  const m = /^(.*?)\s+at\s+([a-z0-9][a-z0-9 -]*?)\s+dot\s+(com|net|org|edu|gov|io|co|us|biz|info|me)\b/.exec(t);
+  const m = /^(.*?)\s+at\s+([a-z0-9-]+(?: [a-z0-9-]+){0,2})\s+dot\s+(com|net|org|edu|gov|io|co|us|biz|info|me)\b/.exec(t);
   if (!m) return null;
   let local = m[1];
   let prev;
@@ -342,7 +344,13 @@ function grounding(transcript) {
     /** Dots, underscores and dashes stay only where the caller said the word. */
     emailSeparators: (v) => {
       const [local, domain] = String(v).split('@');
-      const before = lower.split(/\bat\b/)[0];
+      // The words just before the "at" of the address, not before any "at" ("it's Derek Olsen at 48 Laurel
+      // Avenue ... derek dot olsen at example dot com" lost its dot, simulated caller Dec 8 2026).
+      const pieces = lower.split(/\bat\b/);
+      const label = String(domain || '').split('.')[0].slice(0, 4);
+      let at = pieces.findIndex((p, i) => i > 0 && label && p.replace(/[^a-z0-9]/g, '').startsWith(label));
+      if (at < 1) at = 1;
+      const before = pieces[at - 1];
       let l = local;
       // Said as a word, or already written that way by the transcriber ("gloria.benson at example dot com").
       if (!/\b(dot|period|point)\b|[a-z0-9]\.[a-z0-9]/.test(before)) l = l.replace(/\./g, '');
@@ -407,6 +415,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   const waits = {};
   let idleTurns = 0; // turns with no request at all (a child, a prank, a bad line)
   let misses = 0; // caller turns in a row that moved nothing forward
+  let offTopic = 0; // requests for something Ava does not do, before any real request
   let helloTurns = 0;
   let phonePieces = 0;
   let emailPieces = 0;
@@ -1243,6 +1252,12 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       if (!notes.some((x) => x.startsWith('possible hazard'))) notes.push(n);
       safety = 'recheck';
     }
+    // "Something smells funny in the basement": no hazard named, but with no routine safety question any
+    // more, an unexplained smell gets the one plain question.
+    if (!hazardWords && stage === 'intake' && safety !== 'recheck' && !recheckAsked && !data.isSafetyRisk && VAGUE_SMELL.test(lower) && !SMELL_MENTION.test(lower)) {
+      if (!notes.some((x) => x.startsWith('possible hazard'))) notes.push(`possible hazard mentioned: "${t.slice(0, 80)}"`);
+      safety = 'recheck';
+    }
 
     // --- People, wrong numbers, sales calls, cancellations ---
     // Ending or transferring a call cannot be taken back, so the model's flag alone is not enough: the
@@ -1352,6 +1367,13 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     // The caller does not know what system it is (real call, Dec 8 2026: Ava repeated the question, then
     // passed over "a large gray cylinder with pipes"). One helping question, and a description is matched
     // to the likely system and kept for the office.
+    // "I need someone right away" is an answer to "what days and times": as soon as possible (simulated
+    // gas-smell caller, Dec 8 2026, was asked the same question three times).
+    if (lastSlot === 'availability' && before && before.key === 'availability' && !data.availability && URGENT_TIME.test(lower) && !/\?\s*$/.test(t.trim())) {
+      data.availability = 'as soon as possible'; data._availabilityLocked = true;
+      if (!changed.includes('availability')) changed.push('availability');
+      intakeLog('field_parse', { field: 'availability', source: 'urgent_words', value: data.availability });
+    }
     let systemNote = '';
     if (lastSlot === 'system_type' && before && before.key === 'system_type') {
       const d = data.details;
@@ -1460,6 +1482,14 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       if (reply) return say(`${reply} ${next.q}`); // a question answered; the pending one is asked again
       // A hedged answer ("there was a burning smell earlier"): ask plainly whether it is there now.
       if (next.key === 'safety') return safety === 'recheck' && !recheckAsked ? ask(next, '') : say(`Sorry, I didn't catch that. ${next.q}`);
+      // A request for something else entirely ("write me a poem", "what's seventeen times twenty-three"):
+      // said plainly, a few times, rather than moving on to take a message about it.
+      if (next.key === 'intent' && !intentGivenUp && offTopic < 4 && (ASKS_SOMETHING.test(t.trim()) || has('wants_human'))) {
+        offTopic++;
+        misses = Math.max(0, misses - 1);
+        lastQuestion = 'What do you need help with?';
+        return say(`${offTopic === 1 ? "Sorry, I can't help with that." : "That's not something I can do."} I can help with heating, cooling and generators. ${lastQuestion}`);
+      }
       attempts[next.key] = (attempts[next.key] || 0) + 1;
       if (next.key === 'intent' && attempts.intent === 1 && !has('unclear') && !has('greeting_only')) {
         return say('I can help with heating, cooling, generators and maintenance plans, or take a message for the office. Which would you like?');
