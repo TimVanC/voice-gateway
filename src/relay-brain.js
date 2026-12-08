@@ -1119,6 +1119,8 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       return { wait: true };
     }
     if (stage === 'intake' && lastSlot === 'phone' && !/\?/.test(said)) {
+      // A whole number on its own replaces the pieces kept so far.
+      if (carry && digitsOf(normalizeSpokenNumbers(said, { cardinals: true })).length >= 10) carry = '';
       const soFar = digitsOf(normalizeSpokenNumbers(carry ? `${carry} ${said}` : said, { cardinals: true }));
       if (soFar.length >= 3 && soFar.length < 10 && phonePieces < 2 && !/\b(no|don'?t|same|calling from|this number)\b/i.test(said)) {
         phonePieces++;
@@ -1484,7 +1486,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       if (next.key === 'safety') return safety === 'recheck' && !recheckAsked ? ask(next, '') : say(`Sorry, I didn't catch that. ${next.q}`);
       // A request for something else entirely ("write me a poem", "what's seventeen times twenty-three"):
       // said plainly, a few times, rather than moving on to take a message about it.
-      if (next.key === 'intent' && !intentGivenUp && offTopic < 4 && (ASKS_SOMETHING.test(t.trim()) || has('wants_human'))) {
+      if (next.key === 'intent' && !intentGivenUp && offTopic < 2 && (ASKS_SOMETHING.test(t.trim()) || has('wants_human'))) {
         offTopic++;
         misses = Math.max(0, misses - 1);
         lastQuestion = 'What do you need help with?';
@@ -1687,7 +1689,9 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     /** Will this turn need the model (so the relay can say "Okay." while it is read)? */
     willRead: (saidNow) => { const s = String(saidNow || '').trim(); return Boolean(s) && stage !== 'ended' && !waitKind(s) && !fastPath(carry ? `${carry} ${s}` : s); },
     /** The relay's short wait ran out: forget the broken-off piece and say the nudge. */
-    nudged: (text) => { carry = ''; lastSaid = text; return { say: text }; },
+    // A slow caller answers the re-ask with the rest of the number ("nine seven three..." pause "five five five,
+    // zero one seven five"): the digits already given are kept for that one answer.
+    nudged: (text) => { if (!(lastSlot === 'phone' && digitsOf(normalizeSpokenNumbers(carry, { cardinals: true })).length >= 3)) carry = ''; lastSaid = text; return { say: text }; },
     /** For the relay's repeat handling and tests. */
     lastQuestion: () => lastQuestion,
     /** What Ava is waiting on (the relay gives a spelling more time between letters). */
