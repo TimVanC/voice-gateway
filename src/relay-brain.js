@@ -641,7 +641,14 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
           // The number must be in the caller's words (or complete the one on file when they correct part of it).
           let m = digitsOf(v);
           if (m.length === 11 && m.startsWith('1')) m = m.slice(1);
-          const said = g.digits.includes(m) || (phoneGiven && g.digits.length >= 2 && g.digits.length < 10 && m.includes(g.digits));
+          let said = g.digits.includes(m) || (phoneGiven && g.digits.length >= 2 && g.digits.length < 10 && m.includes(g.digits));
+          // The model miscounts spoken digits ("nine seven three five five five zero one six one" came back as
+          // 9735555016, phone test calls 2806 and 2809, Dec 8 2026) and the caller was asked again. When the
+          // words hold exactly one ten-digit number, that is the number.
+          if (!said) {
+            const runs = normalizeSpokenNumbers(String(transcript), { cardinals: true }).split(/[a-z]{2,}/i).map((x) => digitsOf(x)).map((x) => (x.length === 11 && x.startsWith('1') ? x.slice(1) : x)).filter((x) => x.length === 10);
+            if (runs.length === 1 && normalizePhone(runs[0])) { log(`🧹 Phone read from the caller's words: ${runs[0]} (the model wrote ${v})`); m = runs[0]; said = true; }
+          }
           const p = said ? normalizePhone(m) : null;
           if (p) { set('phone', data, 'phone', p); phoneGiven = true; data._phoneLocked = true; } else log(`🧹 Phone not in the caller's words, dropped: ${v}`);
           break;
@@ -1211,6 +1218,12 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     } else if (stage === 'intake' && !turn.spelled && (lastSlot === 'name' || lastSlot === 'last_name' || lastSlot === 'name_spelling' || turn.fields.some((x) => x.k === 'last_name'))) {
       const read = (k) => (turn.fields.find((x) => x.k === k) || {}).v || '';
       const nm = nameFromSpelling(t, read('first_name') || (lastSlot === 'name' ? '' : data.firstName || ''), read('last_name') || (lastSlot === 'name_spelling' ? data.lastName || '' : ''));
+      // "Carla Dunn. That's c a r l a d u n n.": the whole name spelled in one run is not a last name
+      // "Carladunn" (phone test call 2807, Dec 8 2026). It confirms both names as given.
+      const az = (x) => String(x || '').toLowerCase().replace(/[^a-z]/g, '');
+      if (nm && nm.last && read('first_name') && read('last_name') && az(nm.last) === az(read('first_name')) + az(read('last_name'))) {
+        nm.first = read('first_name'); nm.last = read('last_name'); nm.spelledLast = true;
+      }
       if (nm && (nm.first || nm.last)) {
         turn.fields = turn.fields.filter((x) => x.k !== 'first_name' && x.k !== 'last_name')
           .concat(nm.first ? [{ k: 'first_name', v: nm.first }] : [], nm.last ? [{ k: 'last_name', v: nm.last }] : []);

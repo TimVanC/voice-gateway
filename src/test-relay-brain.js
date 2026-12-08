@@ -173,6 +173,19 @@ const f = (k, v) => ({ k, v });
     }
   }
 
+  console.log('\n🧪 A phone number the model miscounted is read from the words; a whole name spelled in one run stays two names (calls 2806, 2807, 2809)');
+  {
+    let { brain } = liveBrain([{ fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'last night'), f('severity', 'completely out'), f('availability', 'any weekday after 3'), f('first_name', 'Derek'), f('last_name', 'Olson'), f('street', '48 Laurel Avenue'), f('city', 'Livingston'), f('zip', '07039'), f('phone', '9735555016'), f('email', 'derek.olson@example.com')] }]);
+    const o = await brain.handle("Yeah. Hi. It's Derek Olson at forty eight Laurel Avenue in Livingston o seven zero three nine. My number is nine seven three five five five zero one six one. Email is derek dot olson at example dot com. The furnace quit last night, completely out, no heat at all. And I'm around any weekday after three.");
+    check('the number is taken from the words', brain.getData().phone, '973-555-0161');
+    check('the email keeps its dot', brain.getData().email, 'derek.olson@example.com');
+    check('and the phone is not asked for again', has(o.say, 'phone number'), false);
+    ({ brain } = liveBrain([{ fields: [f('intent', 'hvac_service'), f('system_type', 'mini split'), f('symptoms', 'not cooling'), f('start_time', 'last week'), f('severity', 'still running'), f('availability', 'Monday')] }, { fields: [f('first_name', 'Carla'), f('last_name', 'Dunn')], flags: ['yes'] }]));
+    await brain.handle("My mini split isn't cooling since last week, still running, Monday is good.");
+    await brain.handle("Sure. My name is Carla Dunn. That's c a r l a d u n n. Does that sound right?");
+    check('Carla Dunn, not Carladunn', [brain.getData().firstName, brain.getData().lastName], ['Carla', 'Dunn']);
+  }
+
   console.log('\n🧪 A plainly spoken email the model got wrong is read from the words, not asked for again (call 2800)');
   {
     const up = { fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'today'), f('severity', 'completely out'), f('availability', 'mornings'), f('first_name', 'Tim'), f('last_name', 'Harper'), f('phone', '9735550177')] };
