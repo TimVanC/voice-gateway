@@ -155,6 +155,24 @@ const f = (k, v) => ({ k, v });
     }
   }
 
+  console.log('\n🧪 "Yes." then "That\'s all correct?" as two turns does not end the call without the closing question (call 2803)');
+  {
+    const up = { fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'today'), f('severity', 'completely out'), f('availability', 'mornings'), f('first_name', 'Tim'), f('last_name', 'Harper'), f('phone', '9735550177')] };
+    for (const [tail, read] of [["That's all correct?", { flags: ['unclear'] }], ['Mhm the the', { flags: ['unclear'] }]]) {
+      const { brain } = liveBrain([up, { fields: [f('email', 'tim@example.com')] }, { fields: [f('street', '9 Oak Street'), f('city', 'Bloomfield'), f('zip', '07003')] }, { flags: ['yes'] }, read, { flags: ['no'] }]);
+      await brain.handle('My furnace has no heat since today, completely out, mornings are good, Tim Harper, 973-555-0177.');
+      await brain.handle('tim at example dot com');
+      let o = await brain.handle('9 Oak Street, Bloomfield, 07003.');
+      check('read-back', has(o.say, 'Tim Harper'), true);
+      o = await brain.handle('Yes.');
+      check('asks if there is anything else', has(o.say, 'anything else'), true);
+      o = await brain.handle(tail, { overlap: true });
+      check(`"${tail}" over the question: call not ended, Ava still asks`, [Boolean(o.say || o.nudge || o.wait), Boolean(o.end), has(o.say || '', 'Thanks for calling')], [true, false, false]);
+      o = await brain.handle("No, that's it.");
+      check('then the goodbye', has(o.say, 'Thanks for calling'), true);
+    }
+  }
+
   console.log('\n🧪 A plainly spoken email the model got wrong is read from the words, not asked for again (call 2800)');
   {
     const up = { fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'today'), f('severity', 'completely out'), f('availability', 'mornings'), f('first_name', 'Tim'), f('last_name', 'Harper'), f('phone', '9735550177')] };

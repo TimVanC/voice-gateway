@@ -1551,13 +1551,18 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     return enterClose("I'm sorry I'm not getting that. I've flagged it so the team double-checks your details with you.");
   }
 
+  // The tail of "Yes. That's all correct." heard as its own turn, with the question mark a rising voice gets.
+  const CONFIRM_TAIL = /^(yes|yeah|yep|and|so)?[\s,.]*(that'?s|that is|it'?s|it is|everything'?s|everything is|all|sounds|looks)?\s*(all )?(correct|right|good|fine|perfect)[\s.?!]*$/i;
   function closeTurn(t, lower, reply, flags, changed) {
     const has = (f) => flags.has(f);
     const realChanges = changed.filter((c) => c !== 'intent');
     // "Thank you." right after the read-back is the tail of the confirmation, not an answer to "anything else?".
-    if (closeTurns === 0 && !realChanges.length && (THANKS_ONLY.test(lower) || (isConfirmation(lower) && lower.split(/\s+/).length <= 5 && !/\?/.test(lower)))) {
+    if (closeTurns === 0 && !realChanges.length && (THANKS_ONLY.test(lower) || (isConfirmation(lower) && lower.split(/\s+/).length <= 5 && (!/\?/.test(lower) || CONFIRM_TAIL.test(lower))))) {
       return talkedOver ? say(CLOSE.anything_else) : { wait: true, nudgeMs: 3000, nudge: CLOSE.anything_else };
     }
+    // Words nobody could read, said over the question before it was heard (call 2803, Dec 8 2026: "Yes." then
+    // "That's all correct?" as a second turn ended the call without the question): ask it, do not hang up.
+    if (closeTurns === 0 && !realChanges.length && !reply && has('unclear') && !has('no') && !has('goodbye') && !isNothingElse(lower)) { closeTurns++; return say(CLOSE.anything_else); }
     closeTurns++;
     if (realChanges.length) {
       lastQuestion = 'Anything else?';
