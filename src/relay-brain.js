@@ -278,6 +278,20 @@ function titleName(v) {
 }
 
 /** How an email is said: "j underscore tran 88 at protonmail dot com". */
+/** "It's tim harper at example dot com" -> timharper@example.com. Only a plainly spoken address; null when unsure. */
+function emailFromWords(text) {
+  const t = String(text || '').toLowerCase().replace(/[,;:!?]/g, ' ').replace(/\.(\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+  const m = /^(.*?)\s+at\s+([a-z0-9][a-z0-9 -]*?)\s+dot\s+(com|net|org|edu|gov|io|co|us|biz|info|me)\b/.exec(t);
+  if (!m) return null;
+  let local = m[1];
+  let prev;
+  do { prev = local; local = local.replace(/^(sure|yes|yeah|yep|okay|ok|um+|uh+|so|well|and|it'?s|it is|that'?s|that is|my|the|best|email|e-mail|address|is|would be|you can|use|reach me|email me|send it to)\s+/, ''); } while (local !== prev);
+  if (!local || /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|at)\b/.test(local)) return null;
+  local = local.replace(/\s+dot\s+/g, '.').replace(/\s+underscore\s+/g, '_').replace(/\s+(dash|hyphen)\s+/g, '-').replace(/\s+/g, '');
+  const domain = m[2].replace(/\s+/g, '');
+  if (!/^[a-z0-9._-]{1,40}$/.test(local) || !/^[a-z0-9-]{1,40}$/.test(domain)) return null;
+  return `${local}@${domain}.${m[3]}`;
+}
 function spokenEmail(email) {
   return String(email).replace(/@/g, ' at ').replace(/\./g, ' dot ').replace(/_/g, ' underscore ').replace(/-/g, ' dash ').replace(/\s+/g, ' ').trim();
 }
@@ -627,7 +641,13 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
           let e = normalizeEmail(v);
           // Spelled out when Ava asked: taken as spelled.
           if (also.includes('email')) { if (e) { set('email', data, 'email', e); data._emailLocked = true; declined.delete('email'); } break; }
-          if (e && !g.email(e)) { log(`🧹 Email not in the caller's words, dropped: ${e}`); e = null; }
+          if (e && !g.email(e)) {
+            // The model wrote "tharper@" for "tim harper at example dot com" (call 2800, Dec 8 2026) and the
+            // caller was asked to say it again. A plainly spoken address is read from the words themselves.
+            const own = normalizeEmail(emailFromWords(transcript));
+            log(`🧹 Email not in the caller's words, dropped: ${e}${own && g.email(own) ? `; read from the words instead: ${own}` : ''}`);
+            e = own && g.email(own) ? own : null;
+          }
           if (e) e = normalizeEmail(g.emailSeparators(e));
           // Said as words, not letter by letter: the name part is the transcriber's guess, and the spelled last name is the better one.
           if (e && nameSpelled && data.lastName && !/(^|[\s,.])[a-z]([\s,.-]+[a-z]){2,}([\s,.]|$)/i.test(String(transcript).split(/\bat\b/i)[0])) {

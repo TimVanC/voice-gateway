@@ -37,6 +37,7 @@ class AnthropicExtractor {
       this.usage.input += res.usage.input_tokens || 0;
       this.usage.output += res.usage.output_tokens || 0;
       this.usage.cacheRead += res.usage.cache_read_input_tokens || 0;
+      this.usage.cacheWrite = (this.usage.cacheWrite || 0) + (res.usage.cache_creation_input_tokens || 0);
     }
     if (res.stop_reason === 'refusal') throw new Error('extractor refused');
     const block = (res.content || []).find((b) => b.type === 'text');

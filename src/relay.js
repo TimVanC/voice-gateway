@@ -158,6 +158,7 @@ class RelaySession {
     this.record = record;
     this.held = null; // { text, timer }: a finished turn waiting RELAY_TURN_HOLD_MS for a continuation
     // The brain keeps the same getData/getState/intakeLog surface as the state machine, so saving the call is unchanged.
+    this.extractor = extractor;
     this.brain = RELAY_BRAIN === 'llm' && extractor ? createRelayBrain({ extractor }) : null;
     this.sm = this.brain || createCallStateMachine();
     this.reading = null; // { text, stale }: a turn the brain is still reading
@@ -598,6 +599,12 @@ class RelaySession {
     // Brain calls store fields already cleaned by the turn reader; the post-call clean-up pass is for the old path.
     if (!this.brain) data = await cleanCallData(data);
     console.log(`📋 Relay call done: state ${currentState}, ${this.turns} caller turns, ${Math.round((Date.now() - this.startedAt) / 1000)} s`);
+    // Whether the brain's instructions were really served from the model's cache (the warm-up at call
+    // start only pays off if they were): cached tokens of all input tokens, over the process so far.
+    try {
+      const u = this.extractor && this.extractor.usage;
+      if (u) console.log(`🧠 Brain usage so far: ${u.calls} reads, ${u.input} input tokens, ${u.cacheRead} read from cache, ${u.cacheWrite || 0} written to cache`);
+    } catch (_) { /* logging only */ }
     const callId = this.callSid || `RELAY-${Date.now()}`;
     // Test calls (staging, a laptop, the test caller's numbers) go to Neon only, never to RSE's Sheet.
     if (skipsOfficeSideEffects(this.callerNumber) || isSmokeCaller(this.callerNumber)) {

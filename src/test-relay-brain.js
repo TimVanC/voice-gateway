@@ -142,6 +142,21 @@ const f = (k, v) => ({ k, v });
     }
   }
 
+  console.log('\n🧪 A plainly spoken email the model got wrong is read from the words, not asked for again (call 2800)');
+  {
+    const up = { fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'today'), f('severity', 'completely out'), f('availability', 'mornings'), f('first_name', 'Tim'), f('last_name', 'Harper'), f('phone', '9735550177')] };
+    const first = 'My furnace has no heat since today, completely out, mornings are good, Tim Harper, 973-555-0177.';
+    let { brain } = liveBrain([up, { fields: [f('email', 'tharper@example.com')] }]);
+    await brain.handle(first);
+    let o = await brain.handle("It's tim harper at example dot com.");
+    check("the address is taken from the caller's words", brain.getData().email, 'timharper@example.com');
+    check('and Ava goes on to the address', has(o.say, 'service address'), true);
+    ({ brain } = liveBrain([up, { fields: [f('email', 'jt88@proton.com')] }]));
+    await brain.handle(first);
+    o = await brain.handle('j underscore tran eighty eight at proton mail dot com');
+    check('an address with numbers said as words is not guessed at', [brain.getData().email, has(o.say, 'email')], [null, true]);
+  }
+
   console.log('\n🧪 The rules, in the old order');
   console.log('🧪 A plain no-heat call: nothing asked twice, read-back, goodbye');
   {
