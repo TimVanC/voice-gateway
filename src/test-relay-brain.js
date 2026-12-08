@@ -182,6 +182,13 @@ const f = (k, v) => ({ k, v });
     await brain.handle('carla at example dot com');
     let o = await brain.handle('3 Bay Avenue, Bloomfield, 07003.');
     check('read-back', has(o.say, 'Carla Dunn'), true);
+    {
+      const b2 = liveBrain([up, { fields: [f('email', 'carla@example.com')] }, { fields: [f('street', '3 Bay Avenue'), f('city', 'Bloomfield'), f('zip', '07003')], reply: "I don't have a way to confirm that from here, but the team will verify it when they call." }]).brain;
+      await b2.handle("My mini split isn't cooling since last week, still running, Monday is good, Carla Dunn, 973-555-0173.");
+      await b2.handle('carla at example dot com');
+      const r = await b2.handle('The address is 3 Bay Avenue, Bloomfield, New Jersey 07003. Is that correct?');
+      check('"Is that correct?" after an answer gets the read-back, not an improvised reply', [has(r.say, 'confirm that from here'), has(r.say, '3 Bay Avenue')], [false, true]);
+    }
     o = await brain.handle("No. That's it. Thanks. My mini split isn't cooling. Could you confirm that you've got the address and details correct so far?", { interruptedRecap: 'early', overlap: true });
     check('the whole read-back again, not two fields', [has(o.say, 'Carla Dunn'), has(o.say, '3 Bay Avenue'), Boolean(o.recap)], [true, true, true]);
     o = await brain.handle('Yes.', { interruptedRecap: 'early', overlap: true });

@@ -1341,6 +1341,9 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     if (has('no_email')) declined.add('email');
     if (data.intent && IN_SCOPE.has(data.intent)) outOfScopeSaid = false;
     let reply = gateReply(turn.reply, t, flags);
+    // "The address is 3 Bay Avenue. Is that correct?" needs no answer of its own: the read-back is the answer.
+    // The model's attempt was "I don't have a way to confirm that from here..." (phone test calls 2814, 2815).
+    if (reply && stage === 'intake' && changed.length && /\b(is that|does that|that'?s|did you get that)\s*(all\s+)?(correct|right|match\w*( what you have)?|sound (right|good)|look (right|good))?[^.?!]{0,25}\?\s*$/i.test(t.trim()) && !ASKS_SOMETHING.test(t.trim().replace(/[^.?!]*\?\s*$/, ''))) reply = '';
     if (!reply && /\b(why (do|would|does) (you|she|they) (need|want)|what (do|would) you need (that|it|my \w+) for|who('?s| is) going to see)\b/i.test(lower)) reply = "It's only so the team can reach you about your request.";
 
     if (stage === 'recap') return recapTurn(t, lower, reply, flags, changed, same, interruptedRecap);
