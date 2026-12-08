@@ -1456,6 +1456,25 @@
           "phone": "9735550127"
         }
       }
+    },
+    {
+      "id": "describes-system-cylinder",
+      "description": "Does not know the system; describes what it looks like (call 2795).",
+      "persona": "Tim Harper, homeowner. Something is wrong with the heating, the house is cold since last night, it still runs a little. When asked what type of system: say you are not too sure and ask what some examples might be. When asked a follow-up about vents or radiators: say you are still not sure, but it looks like a large gray cylinder with pipes coming out of it. Phone 973-555-0177. Email tim harper at example dot com. Address 9 Oak Street, Bloomfield, New Jersey 07003. Available weekday afternoons.",
+      "opening": "Hi, I am having an HVAC issue.",
+      "expect": {
+        "outcome": "completed",
+        "neverSays": [
+          "any smoke"
+        ],
+        "fields": {
+          "intent": "hvac_service",
+          "firstName": "Tim",
+          "lastName": "Harper",
+          "phone": "9735550177",
+          "address": "9 Oak"
+        }
+      }
     }
   ]
 }

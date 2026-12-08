@@ -17,15 +17,96 @@ function check(label, actual, expected) {
 const has = (text, part) => String(text || '').includes(part);
 
 /** A brain whose model answers are scripted: reads[i] is returned for the i-th turn that reaches the model. */
-function brainWith(reads, callerNumber = '+19735550100') {
+// The checks below were written when Ava asked the safety question and took the contact details first.
+// They test what is stored and refused, not the order, so they keep that order; the order callers get
+// now (problem first, no safety question) is checked in its own blocks at the top.
+function brainWith(reads, callerNumber = '+19735550100', opts = { safetyQuestion: true, contactFirst: true }) {
   let i = 0;
   const extractor = { name: 'scripted', extract: async () => { const r = reads[i++]; if (!r) throw new Error('no scripted read left'); if (r instanceof Error) throw r; return { fields: [], flags: [], reply: '', ...r }; } };
-  const brain = createRelayBrain({ extractor, callerNumber, log: () => {} });
+  const brain = createRelayBrain({ extractor, callerNumber, log: () => {}, ...opts });
   return { brain, used: () => i };
 }
+const liveBrain = (reads) => brainWith(reads, '+19735550100', { safetyQuestion: false, contactFirst: false });
 const f = (k, v) => ({ k, v });
 
 (async () => {
+  console.log('🧪 The order callers get: the problem first, no safety question, contact details last');
+  {
+    const { brain } = liveBrain([
+      { fields: [f('intent', 'hvac_service')] },
+      { fields: [f('system_type', 'furnace')] },
+      { fields: [f('symptoms', 'no heat')] },
+      { fields: [f('start_time', 'this morning')] },
+      { fields: [f('severity', 'completely out')] },
+      { fields: [f('availability', 'weekday mornings')] },
+      { fields: [f('email', 'maria@example.com')] },
+      { fields: [f('street', '14 Elm Street'), f('city', 'Montclair'), f('state', 'NJ'), f('zip', '07042')] },
+    ]);
+    let o = await brain.handle("Hi, I'm having an HVAC issue.");
+    check('no safety question: straight to the system', [has(o.say, 'smoke'), has(o.say, 'type of system')], [false, true]);
+    o = await brain.handle("It's a furnace.");
+    check('then the symptoms', has(o.say, 'symptoms'), true);
+    o = await brain.handle("There's no heat.");
+    o = await brain.handle('It started this morning.');
+    o = await brain.handle("It's completely out.");
+    check('then availability', has(o.say, 'days and times'), true);
+    o = await brain.handle('Weekday mornings.');
+    check('then the name', has(o.say, 'first and last name'), true);
+    o = await brain.handle('Maria Lopez.');
+    check('then the phone', has(o.say, 'phone number'), true);
+    o = await brain.handle("It's 973-555-0142.");
+    check('then the email', has(o.say, 'email'), true);
+    o = await brain.handle('maria at example dot com');
+    check('then the address', has(o.say, 'service address'), true);
+    o = await brain.handle('14 Elm Street, Montclair, New Jersey 07042.');
+    check('then the read-back', o.recap === true && has(o.say, 'Name: Maria Lopez.'), true);
+  }
+  {
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service')], flags: ['hazard_now'] }]);
+    const o = await brain.handle("My furnace is out and I smell gas in the basement right now.");
+    check('a gas smell the caller brings up still gets the 911 line', [o.say, o.end], [SAFETY.emergency_response, true]);
+  }
+
+  console.log('\n🧪 A caller who does not know the system is helped, not asked the same question again (call 2795)');
+  {
+    const { brain } = liveBrain([
+      { fields: [f('intent', 'hvac_service')] },
+      { flags: ['unclear'], reply: 'Common ones are a furnace, a boiler, central air, a heat pump, a mini split, or a thermostat.' },
+      { fields: [f('system_type', 'unknown')], flags: ['unclear'] },
+    ]);
+    await brain.handle("I'm having an HVAC issue.");
+    let o = await brain.handle("I'm not too sure. What are some examples of what it might be?");
+    check('one helping question, not the same question', [has(o.say, 'vents'), has(o.say, 'What type of system')], [true, false]);
+    o = await brain.handle("It's, like I said, I'm not too sure, but it looks like this large cylinder, it's gray, and has pipes coming out of it.");
+    check('the description is answered', has(o.say, 'That sounds like a boiler or a water heater.'), true);
+    check('and Ava goes on', has(o.say, 'symptoms'), true);
+    const d = brain.getData();
+    check('the likely system is stored as a guess', [d.details.systemType, d.details.systemTypeUncertain], ['boiler or water heater', true]);
+    check('the description reaches the office', d.notes.some((n) => n.startsWith('caller described the system') && n.includes('cylinder')), true);
+  }
+  {
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service')] }, { fields: [f('system_type', 'unknown')] }, { fields: [] }]);
+    await brain.handle('My heat is acting up.');
+    let o = await brain.handle('I have no idea.');
+    check('"no idea" gets the helping question', has(o.say, 'vents'), true);
+    o = await brain.handle('No vents, we have baseboards.');
+    check('baseboards is a boiler', [has(o.say, 'That sounds like a boiler.'), brain.getData().details.systemType], [true, 'boiler']);
+  }
+  {
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service')] }, { flags: ['declined'] }, { flags: ['declined'] }]);
+    await brain.handle('My heat is acting up.');
+    await brain.handle("I don't know.");
+    const o = await brain.handle("I really don't know.");
+    check('still unsure: Ava moves on, once', [has(o.say, 'the team can sort that out'), has(o.say, 'symptoms'), brain.getData().details.systemType], [true, true, 'unknown']);
+  }
+  {
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service')] }, { fields: [f('system_type', 'furnace')] }]);
+    await brain.handle('My heat is acting up.');
+    const o = await brain.handle("I'm not sure, I think it's a furnace.");
+    check('a caller who names it, even unsure, is not quizzed', [has(o.say, 'vents'), brain.getData().details.systemType], [false, 'furnace']);
+  }
+
+  console.log('\n🧪 The rules, in the old order');
   console.log('🧪 A plain no-heat call: nothing asked twice, read-back, goodbye');
   {
     const { brain, used } = brainWith([

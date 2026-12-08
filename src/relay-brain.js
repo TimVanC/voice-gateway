@@ -180,7 +180,30 @@ const SYSTEM_WORDS = [
   ['air conditioner', /\b(air condition\w*|a\.?c\.?( unit)?|a c)\b/i],
   ['thermostat', /\bthermostat\b/i],
 ];
-const PAST_TENSE = /\b(earlier|before|yesterday|last (night|week|time)|a while ago|was|were|used to|gone now|is gone|it'?s gone|went away|stopped|not anymore|no longer|cleared)\b/i;
+// A caller who does not know what system they have gets one helping question, and a description
+// ("a big gray cylinder with pipes") is matched to the likely system instead of being passed over.
+const SYSTEM_UNSURE = /\b(not (too |really |quite |so |a hundred percent |100% )?sure|no idea|no clue|don'?t (really |actually |even )?know|do not know|couldn'?t tell you|can'?t tell|beats me|who knows|unsure|what are (some|the) (examples|options|choices|types|kinds)|what (kinds?|types?|sorts?) (are there|is there|of systems?)|what do you mean|like what|such as)\b/i;
+const SYSTEM_HELP_Q = 'Does air blow out of vents, or do you have radiators or baseboards?';
+const SYSTEM_HELP_LINE = `No problem, I can help narrow it down. ${SYSTEM_HELP_Q}`;
+function systemFromDescription(text) {
+  // "No vents, we have baseboards": what the caller says they do not have is not a clue.
+  const lower = ` ${String(text || '').toLowerCase()} `.replace(/\b(no|not|without|don'?t (have|see)( any)?|there (are|is) no|there aren'?t( any)?|neither)\s+(the |a |an |any )?(vents?|ducts?|registers?|radiators?|baseboards?)\b/g, ' ');
+  const cooling = /\b(cool\w*|cold air|a\.?c\.?|air condition\w*|summer)\b/.test(lower);
+  const heating = /\b(heat\w*|warm\w*|hot air|winter)\b/.test(lower);
+  if (/\b(radiators?|baseboards?|steam|hot water heat\w*)\b/.test(lower)) return { type: 'boiler', line: 'That sounds like a boiler.' };
+  if (/\b(on the wall|wall[- ]mounted|wall unit|up on (the|my) wall|ductless|remote control)\b/.test(lower)) return { type: 'mini split', line: 'That sounds like a mini split.' };
+  if (/\b(on the roof|roof ?top)\b/.test(lower)) return { type: 'rooftop unit', line: 'That sounds like a rooftop unit.' };
+  if (/\b(cylinder|cylindrical|tank|barrel|drum|round)\b/.test(lower)) return { type: 'boiler or water heater', line: 'That sounds like a boiler or a water heater.' };
+  if (/\b(vents?|ducts?|ductwork|registers?|grilles?|blows?|blowing|forced[- ]air|filters?)\b/.test(lower)) {
+    if (cooling && !heating) return { type: 'central air', line: 'That sounds like central air.' };
+    if (heating && !cooling) return { type: 'furnace', line: 'That sounds like a furnace.' };
+    return { type: 'forced-air system', line: 'That sounds like a forced-air system, so a furnace or central air.' };
+  }
+  if (/\b(outside|outdoors?|out back|backyard|side of the house|condenser|compressor|fan on top)\b/.test(lower)) return { type: 'central air or heat pump', line: 'That sounds like the outdoor unit for central air or a heat pump.' };
+  if (/\b(pilot( light)?|burners?|flames?|pipes?|gauge|oil tank)\b/.test(lower)) return { type: 'furnace or boiler', line: 'That sounds like a furnace or a boiler.' };
+  return null;
+}
+const PAST_TENSE =/\b(earlier|before|yesterday|last (night|week|time)|a while ago|was|were|used to|gone now|is gone|it'?s gone|went away|stopped|not anymore|no longer|cleared)\b/i;
 const CALL_BACK = /\b(call me back|call (me|us) (back )?later|(have|get|tell) (them|someone|somebody|him|her) (to )?call( me| us)?( back)?|can (someone|somebody|you) (just )?call me( back)?|can'?t talk( right now| now)?|i'?m driving|don'?t have time( for (this|that))?|no time for (this|that))\b/i;
 const EITHER_OR = new Set(['intent', 'severity', 'generator_type', 'property_type', 'project_type', 'coverage_type']);
 // Not ours to handle, and not a call to keep on the line.
@@ -304,7 +327,7 @@ function grounding(transcript) {
 }
 
 // ---------------------------------------------------------------------------
-function createRelayBrain({ extractor, callerNumber = null, log = console.log } = {}) {
+function createRelayBrain({ extractor, callerNumber = null, log = console.log, safetyQuestion = process.env.RELAY_SAFETY_QUESTION === 'on', contactFirst = process.env.RELAY_CONTACT_FIRST === 'on' } = {}) {
   const data = {
     intent: null, isSafetyRisk: false,
     firstName: null, lastName: null, phone: null, email: null,
@@ -367,6 +390,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log } 
   let firstNameSpelled = false; // the first name was written the way the caller spelled it in the email
   let spellFixTurn = -1; // the caller turn at which the spelling was read back (the next turn may correct it)
   let outOfScopeTurns = 0;
+  let systemHelpAsked = false; // the caller did not know the system type and was asked one helping question
   const declined = new Set();
   const prepared = new Map(); // transcript -> promise of a model read started while the turn was still held
 
@@ -379,6 +403,9 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log } 
   // ----- what is still missing, in the order the script asks for it ----------
   function needsSafety() {
     if (safety === 'recheck') return true; // a hazard was mentioned: ask, whatever the call is about
+    // The routine safety question is off (Tim, Dec 8 2026: nobody calls this line in an emergency).
+    // A caller who mentions smoke, gas or sparks on their own is still asked, and still told to call 911.
+    if (!safetyQuestion) return false;
     if (routine) return false;
     if (data.intent === INTENT_TYPES.HVAC_SERVICE) return true;
     if (data.intent === INTENT_TYPES.GENERATOR) return data.details.generatorType !== 'new';
@@ -398,15 +425,20 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log } 
     if (needsSafety() && safety !== 'cleared') {
       list.push({ key: 'safety', q: safety === 'recheck' ? 'Just to be safe, is there any smoke, gas smell, or sparks right now?' : SAFETY.check });
     }
-    if (!data.firstName) want('name', CALLER_INFO.name, true);
-    else want('last_name', 'And your last name?', !data.lastName && !declined.has('name'));
-    // "Smith" is not asked about. "Ayar" (said "Iyer") and "Van Cauwenberge" are: the transcriber writes what it hears.
-    want('name_spelling', SPELL_QUESTION, Boolean(data.firstName && data.lastName) && !nameSpelled && needsSpelling(data.lastName));
-    want('phone', CALLER_INFO.phone, !phoneGiven);
     const message = !data.intent; // a message for the office: no email, no address
-    want('email', CALLER_INFO.email.primary, !data.email && !message);
-    // "john.smith" is not asked about. "ramish.ayer" (said "ramesh dot iyer") is: read back as words it sounds right.
-    want('email_spelling', EMAIL_SPELL_QUESTION, Boolean(data.email) && !emailSure && !message);
+    const contact = () => {
+      if (!data.firstName) want('name', CALLER_INFO.name, true);
+      else want('last_name', 'And your last name?', !data.lastName && !declined.has('name'));
+      // "Smith" is not asked about. "Ayar" (said "Iyer") and "Van Cauwenberge" are: the transcriber writes what it hears.
+      want('name_spelling', SPELL_QUESTION, Boolean(data.firstName && data.lastName) && !nameSpelled && needsSpelling(data.lastName));
+      want('phone', CALLER_INFO.phone, !phoneGiven);
+      want('email', CALLER_INFO.email.primary, !data.email && !message);
+      // "john.smith" is not asked about. "ramish.ayer" (said "ramesh dot iyer") is: read back as words it sounds right.
+      want('email_spelling', EMAIL_SPELL_QUESTION, Boolean(data.email) && !emailSure && !message);
+    };
+    // The problem first, then who is calling (Tim, Dec 8 2026): the caller rang about the problem, so
+    // Ava goes straight into it and takes the name, number, email and address at the end.
+    if (contactFirst) contact();
     switch (data.intent) {
       case INTENT_TYPES.HVAC_SERVICE:
         want('system_type', DETAILS.hvac_service.system_type, !d.systemType);
@@ -444,12 +476,13 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log } 
       default:
         want('help_needed', 'What can the team help you with?', !d.helpNeeded && !d.issueDescription);
     }
+    if (!contactFirst) { want('availability', AVAILABILITY.ask, !data.availability); contact(); }
     want('street', data.intent === INTENT_TYPES.EXISTING_PROJECT ? "What's the address of the job?" : ADDRESS.ask, !data.address && !message);
     if (data.address) {
       want('city', 'And what town is that in?', !data.city);
       want('zip', 'And the zip code?', !data.zip);
     }
-    want('availability', AVAILABILITY.ask, !data.availability);
+    if (contactFirst) want('availability', AVAILABILITY.ask, !data.availability);
     return list;
   }
 
@@ -1262,6 +1295,40 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log } 
       if (lastSlot === 'email_spelling') notes.push('email was not spelled: confirm it on the callback');
       if (lastSlot === 'system_type') { data.details.systemType = 'unknown'; data.details.systemTypeUncertain = true; }
     }
+    // The caller does not know what system it is (real call, Dec 8 2026: Ava repeated the question, then
+    // passed over "a large gray cylinder with pipes"). One helping question, and a description is matched
+    // to the likely system and kept for the office.
+    let systemNote = '';
+    if (lastSlot === 'system_type' && before && before.key === 'system_type') {
+      const d = data.details;
+      const modelType = d.systemType && d.systemType !== 'unknown' ? d.systemType : null;
+      const namedByCaller = Boolean(modelType) && lower.includes(modelType.split(' ')[0]);
+      const unsure = has('declined') || d.systemType === 'unknown' || SYSTEM_UNSURE.test(lower);
+      if (!namedByCaller && (unsure || systemHelpAsked)) {
+        const guess = systemFromDescription(lower);
+        if (!guess && !systemHelpAsked) {
+          systemHelpAsked = true;
+          d.systemType = null; d.systemTypeUncertain = false;
+          declined.delete('system_type');
+          lastQuestion = SYSTEM_HELP_Q;
+          intakeLog('prompt', { prompt: SYSTEM_HELP_LINE, reason: 'system_type_help' });
+          return say(SYSTEM_HELP_LINE);
+        }
+        const described = lettersOnly(lower.replace(new RegExp(SYSTEM_UNSURE.source, 'gi'), '')).length >= 15;
+        declined.delete('system_type');
+        d.systemTypeUncertain = true;
+        if (guess) {
+          d.systemType = guess.type;
+          systemNote = guess.line;
+        } else if (!modelType) {
+          d.systemType = 'unknown';
+          systemNote = described ? "Thanks, I'll pass that description to the team." : 'No problem, the team can sort that out.';
+        }
+        if ((guess || described) && !notes.some((x) => x.startsWith('caller described the system'))) notes.push(`caller described the system: "${t.slice(0, 140)}"`);
+        if (!changed.includes('system')) changed.push('system');
+        intakeLog('field_parse', { field: 'system_type', source: guess ? 'described' : modelType ? 'model' : 'unknown', value: d.systemType });
+      }
+    }
     let next = plan()[0];
     let progressed = !next || !before || next.key !== before.key || changed.length > 0 || (lastSlot === 'safety' && safety === 'cleared');
 
@@ -1353,6 +1420,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log } 
     if (emailSpelledNow) prefix = (reply ? reply + ' ' : '') + 'Thank you.';
     // No letter-by-letter read-back: it went straight on to the next question, so there was no moment to correct it anyway (Tim, Nov 18 2026).
     if (spelledNow) prefix = `${reply ? `${reply} ` : ''}Thank you.`;
+    if (systemNote) prefix = systemNote;
     if (!prefix) {
       if (before && before.key === 'safety' && safety === 'cleared' && lastSlot === 'safety') prefix = SAFETY.all_clear;
       else if (has('no_email') || has('declined')) prefix = 'No problem.';
