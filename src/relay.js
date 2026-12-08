@@ -34,6 +34,9 @@ const { createRelayBrain } = require('./relay-brain');
 // per turn, the script still decides what is asked) or "rules" (the old
 // pattern-matching state machine, kept as the way back: RELAY_BRAIN=rules).
 const RELAY_BRAIN = (process.env.RELAY_BRAIN || 'llm').toLowerCase();
+// A throwaway model read at call start, during the greeting, so the brain's
+// instructions are already cached when the caller's first words arrive.
+const RELAY_BRAIN_WARM = (process.env.RELAY_BRAIN_WARM || 'on').toLowerCase() !== 'off';
 // The caller says nothing after Ava finishes: nudge after this long, again
 // after the same wait, and hang up on the third silence. ConversationRelay
 // sends nothing while the line is quiet, so the timer is ours.
@@ -208,7 +211,10 @@ class RelaySession {
         if (this.callerNumber) this.sm.updateData('phone', this.callerNumber);
         // Twilio speaks the greeting; if the caller says nothing after it, nudge.
         this.armSilence(GREETING.primary);
-        console.log(`📞 Relay session ${this.sessionId} call ${this.callSid} from ${(this.callerNumber || '').replace(/(\d{3})\d{4}(\d{4})/, '$1***$2')} voice ${RELAY_VOICE}`);
+        // While the greeting plays, put the brain's instructions in the model's prompt cache so the
+        // first real read is as quick as the rest (RELAY_BRAIN_WARM=off skips it).
+        if (this.brain && RELAY_BRAIN_WARM) this.brain.warm();
+        console.log(`📞 Relay session ${this.sessionId} call ${this.callSid} from ${(this.callerNumber || '').replace(/(\d{3})\d{4}(\d{4})/, '$1***$2')} voice ${RELAY_VOICE} eot ${RELAY_EOT_THRESHOLD}`);
         if (this.record && this.twilioClient && this.baseUrl) {
           // The audio never reaches us on a relay call: have Twilio record it; src/utils/twilio-recording.js stores it at the end.
           startCallRecording({ twilioClient: this.twilioClient, callSid: this.callSid, statusCallbackUrl: `${this.baseUrl}/twilio/recording-status` })

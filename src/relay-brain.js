@@ -840,6 +840,22 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       });
   }
 
+  /**
+   * Put the instructions in the model's prompt cache while Twilio is still
+   * playing the greeting. The first read of a call paid for the whole prompt
+   * (2.1 s on Tim's Dec 8 2026 call, against 0.7-1.7 s for the reads after it);
+   * this throwaway read, same instructions and schema, takes that hit during the
+   * eight seconds nobody is waiting. The result is discarded and nothing is filed.
+   */
+  function warm() {
+    if (!extractor || stage === 'ended') return Promise.resolve();
+    const t0 = Date.now();
+    const user = `On file: {}\nAva said: "${lastSaid}"\nCaller said: "Hello?"`;
+    return extractor.extract({ system: BRAIN_PROMPT, user, schema: TURN_SCHEMA, timeoutMs: EXTRACT_TIMEOUT_MS * 2 })
+      .then(() => log(`🔥 Brain prompt warmed in ${Date.now() - t0} ms`))
+      .catch((err) => log(`⚠️ Brain warm-up failed (${err.message}); the first read pays for the prompt`));
+  }
+
   /** Start reading a turn while the relay is still waiting to see whether the caller goes on. */
   function prepare(transcript) {
     const said = String(transcript || '').trim();
@@ -1590,6 +1606,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   return {
     handle,
     prepare,
+    warm,
     onSilence,
     getState,
     getData,
