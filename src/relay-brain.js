@@ -188,20 +188,35 @@ const SYSTEM_HELP_LINE = `No problem, I can help narrow it down. ${SYSTEM_HELP_Q
 function systemFromDescription(text, context) {
   // "No vents, we have baseboards": what the caller says they do not have is not a clue.
   const lower = ` ${String(text || '').toLowerCase()} `.replace(/\b(no|not|without|don'?t (have|see)( any)?|there (are|is) no|there aren'?t( any)?|neither)\s+(the |a |an |any )?(vents?|ducts?|registers?|radiators?|baseboards?)\b/g, ' ');
-  const both = lower + " " + String(context || "").toLowerCase(); // what is already known about the problem ("no heat")
+  const both = `${lower} ${String(context || '').toLowerCase()}`; // what is already known about the problem ("no heat")
   const cooling = /\b(cool\w*|cold air|a\.?c\.?|air condition\w*|summer)\b/.test(both);
   const heating = /\b(heat\w*|warm\w*|hot air|winter)\b/.test(both);
-  if (/\b(radiators?|baseboards?|steam|hot water heat\w*)\b/.test(lower)) return { type: 'boiler', line: 'That sounds like a boiler.' };
-  if (/\b(on the wall|wall[- ]mounted|wall unit|up on (the|my) wall|ductless|remote control)\b/.test(lower)) return { type: 'mini split', line: 'That sounds like a mini split.' };
-  if (/\b(on the roof|roof ?top)\b/.test(lower)) return { type: 'rooftop unit', line: 'That sounds like a rooftop unit.' };
-  if (/\b(cylinder|cylindrical|tank|barrel|drum|round)\b/.test(lower)) return { type: 'boiler or water heater', line: 'That sounds like a boiler or a water heater.' };
-  if (/\b(vents?|ducts?|ductwork|registers?|grilles?|blows?|blowing|forced[- ]air|filters?)\b/.test(lower)) {
-    if (cooling && !heating) return { type: 'central air', line: 'That sounds like central air.' };
-    if (heating && !cooling) return { type: 'furnace', line: 'That sounds like a furnace.' };
-    return { type: 'forced-air system', line: 'That sounds like a forced-air system, so a furnace or central air.' };
+  const is = (type, line) => ({ type, line: line || `That sounds like ${/^[aeiou]/.test(type) ? 'an' : 'a'} ${type}.` });
+  const outside = /\b(outside|outdoors?|out back|back ?yard|side of (the|my) house|behind the house|on a (concrete )?(pad|slab)|condenser|compressor|fan on top|big fan)\b/.test(lower);
+  const vents = /\b(vents?|ducts?|ductwork|registers?|grilles?|grates?|blows?|blowing|blower|forced[- ]air|air handler|filters?)\b/.test(lower);
+  // The control on the wall, not the equipment.
+  if (/\b(thermostat|set(s|ting)? the temp\w*|temperature (control|dial|display|setting|panel|thing)|(dial|screen|display|control|buttons?) on the wall|digital (screen|display)|turn (it|the heat|the temperature|the air) (up|down))\b/.test(lower)) return is('thermostat');
+  if (/\b(window unit|(in|sits in|sticks out of|hangs out of|mounted in) (the|my|a|our) (\w+ )?window)\b/.test(lower)) return is('window air conditioner');
+  if (/\b(on the roof|roof ?top|up on (the|our) roof)\b/.test(lower)) return is('rooftop unit');
+  if (/\b(radiators?|baseboards?|steam|radiant|heated floors?|floors? (are|is|get) (heated|warm)|floor heat\w*|hot water heat\w*|pipes? (that |which )?(bang|knock|clank|hiss)\w*|hiss\w*|pressure gauge)\b/.test(lower)) return is('boiler');
+  if (/\b(on the wall|on (the|my|our) \w+ wall|wall[- ]mounted|wall unit|up on (the|my) wall|high on the wall|near the ceiling|above the (door|window|bed|couch)|ductless|remote( control)?)\b/.test(lower)) return is('mini split');
+  if (/\b(oil tank|propane|fuel tank)\b/.test(lower)) return is('furnace or boiler', 'That sounds like a furnace or a boiler.');
+  if (/\b(hot water (for|in|to|at) (the |my |our )?(shower|sink|taps?|faucets?|kitchen|bath\w*)|showers?|faucets?|water heater)\b/.test(lower)) return is('water heater', "That sounds like a water heater. I'll note it so the team can confirm.");
+  if (/\b(cylinder|cylindrical|tank|barrel|drum|tube)\b/.test(lower)) return is('boiler or water heater', 'That sounds like a boiler or a water heater.');
+  if (outside && (vents || !/\b(basement|attic|closet|garage)\b/.test(lower))) {
+    if (/\b(heats? and cools?|cools? and heats?|heat(ing)? and (cooling|air)|both)\b/.test(lower) || (heating && cooling)) return is('heat pump');
+    if (cooling && !heating) return is('central air', 'That sounds like the outdoor unit for central air.');
+    return is('central air or heat pump', 'That sounds like the outdoor unit for central air or a heat pump.');
   }
-  if (/\b(outside|outdoors?|out back|backyard|side of the house|condenser|compressor|fan on top)\b/.test(lower)) return { type: 'central air or heat pump', line: 'That sounds like the outdoor unit for central air or a heat pump.' };
-  if (/\b(pilot( light)?|burners?|flames?|pipes?|gauge|oil tank)\b/.test(lower)) return { type: 'furnace or boiler', line: 'That sounds like a furnace or a boiler.' };
+  if (vents) {
+    if (cooling && !heating) return is('central air', 'That sounds like central air.');
+    if (heating && !cooling) return is('furnace');
+    return is('forced-air system', 'That sounds like a forced-air system, so a furnace or central air.');
+  }
+  if (/\b(pilot( light)?|burners?|flames?|pipes?|gauge|chimney|flue|exhaust pipe)\b/.test(lower)) return is('furnace or boiler', 'That sounds like a furnace or a boiler.');
+  if (/\b(basement|attic|closet|garage|utility room|crawl ?space|cellar)\b/.test(lower) && /\b(box|cabinet|metal|unit|machine|thing)\b/.test(lower)) {
+    return cooling && !heating ? is('air handler', 'That sounds like the indoor unit for central air.') : is('furnace or boiler', 'That sounds like a furnace or a boiler.');
+  }
   return null;
 }
 const PAST_TENSE =/\b(earlier|before|yesterday|last (night|week|time)|a while ago|was|were|used to|gone now|is gone|it'?s gone|went away|stopped|not anymore|no longer|cleared)\b/i;
@@ -1303,8 +1318,10 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     if (lastSlot === 'system_type' && before && before.key === 'system_type') {
       const d = data.details;
       const modelType = d.systemType && d.systemType !== 'unknown' ? d.systemType : null;
-      const namedByCaller = Boolean(modelType) && lower.includes(modelType.split(' ')[0]);
-      const unsure = has('declined') || d.systemType === 'unknown' || SYSTEM_UNSURE.test(lower);
+      // "Radiators" or "vents" is a description, not the name of a system.
+      const namedByCaller = Boolean(modelType) && lower.includes(modelType.split(' ')[0]) && /\b(furnace|boiler|heat pump|mini[- ]?split|central air|air condition\w*|a\.?c\.?|thermostat|rooftop unit|rtu|generator|water heater)\b/.test(lower);
+      // An answer nobody could make sense of ("Reng", production call 2793) gets the helping question too, not the same question.
+      const unsure = has('declined') || d.systemType === 'unknown' || SYSTEM_UNSURE.test(lower) || (has('unclear') && !modelType && !has('asks_repeat'));
       if (!namedByCaller && (unsure || systemHelpAsked)) {
         const guess = systemFromDescription(lower, [d.symptoms, d.issueDescription].filter(Boolean).join(" "));
         if (!guess && !systemHelpAsked) {
@@ -1591,4 +1608,4 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   };
 }
 
-module.exports = { createRelayBrain, BRAIN_PROMPT, TURN_SCHEMA, FIELD_KEYS, FLAGS, normalizePhone, normalizeEmail, spokenEmail, spelledEmail, grounding, titleName };
+module.exports = { createRelayBrain, systemFromDescription, BRAIN_PROMPT, TURN_SCHEMA, FIELD_KEYS, FLAGS, normalizePhone, normalizeEmail, spokenEmail, spelledEmail, grounding, titleName };

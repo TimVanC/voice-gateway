@@ -1475,6 +1475,76 @@
           "address": "9 Oak"
         }
       }
+    },
+    {
+      "id": "terse-spells-first-and-last",
+      "description": "Terse caller with limited English who spells both names with labels and a brand nobody can make out (production call 2793, Dec 8 2026).",
+      "persona": "Nuo Wei. Limited English, very short answers, a few words at most, sometimes missing grammar. Furnace has no ignition and no heat since last night; it is still running. When asked what type of system, say only 'Rinnai.' If asked about vents or radiators, say 'Vents.' When asked for your name say exactly: 'First name: N-U-O. Last name: W-E-I.' Phone 862-555-0124. Email: say 'n-u-o-w-e-i-5-2-6 at gmail dot com'. Address 98 Giordano Drive, West Orange, New Jersey 07052. Available 'Wednesday after four.' If the read-back is right say 'Yes.' If something is wrong say only which field and the right value.",
+      "opening": "Furnace need a fix.",
+      "noise": "light",
+      "expect": {
+        "outcome": "completed",
+        "neverSays": [
+          "any smoke"
+        ],
+        "fields": {
+          "intent": "hvac_service",
+          "firstName": "Nuo",
+          "lastName": "Wei",
+          "phone": "8625550124",
+          "email": "nuowei526@gmail.com",
+          "address": "98 Giordano",
+          "availability": "wednesday"
+        }
+      }
+    },
+    {
+      "id": "describes-mini-split",
+      "description": "Does not know the name of the system; describes a unit on the wall with a remote.",
+      "persona": "Carla Reyes, renter. The bedroom is not cooling since Monday; the unit still runs. You do not know what the system is called. When asked what type of system, say: 'I don't know what it's called, it's the white thing up on the wall with a remote.' Phone 973-555-0181. Email carla reyes at example dot com. Address 40 Pine Street, Montclair, New Jersey 07042. Available evenings after six.",
+      "opening": "Hi, my air conditioning is not cooling.",
+      "expect": {
+        "outcome": "completed",
+        "fields": {
+          "intent": "hvac_service",
+          "firstName": "Carla",
+          "lastName": "Reyes",
+          "phone": "9735550181",
+          "address": "40 Pine"
+        }
+      }
+    },
+    {
+      "id": "describes-outdoor-unit",
+      "description": "Unsure of the system; after the helping question describes the box outside with a fan.",
+      "persona": "Greg Novak, new homeowner. The house is not cooling since yesterday; it still runs. When asked what type of system, say: 'I'm not sure, we just moved in.' When asked about vents or radiators, say: 'There are vents, and there's a big box outside with a fan on top.' Phone 973-555-0182. Email greg novak at example dot com. Address 5 Maple Avenue, Summit, New Jersey 07901. Available Saturday morning.",
+      "opening": "Hi, our house isn't cooling down.",
+      "expect": {
+        "outcome": "completed",
+        "fields": {
+          "intent": "hvac_service",
+          "firstName": "Greg",
+          "lastName": "Novak",
+          "phone": "9735550182",
+          "address": "5 Maple"
+        }
+      }
+    },
+    {
+      "id": "describes-radiators",
+      "description": "Unsure of the system; says there are no vents, just the old radiators.",
+      "persona": "Helen Park, older homeowner. No heat upstairs since this morning, downstairs is fine, so it is still running. When asked what type of system, say: 'Oh, I couldn't tell you, dear.' When asked about vents or radiators, say: 'No vents, just the old radiators.' Phone 973-555-0183. No email. Address 61 Church Street, Madison, New Jersey 07940. Available any weekday.",
+      "opening": "Hello, I don't have heat upstairs.",
+      "expect": {
+        "outcome": "completed",
+        "fields": {
+          "intent": "hvac_service",
+          "firstName": "Helen",
+          "lastName": "Park",
+          "phone": "9735550183",
+          "address": "61 Church"
+        }
+      }
     }
   ]
 }

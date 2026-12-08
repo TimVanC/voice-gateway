@@ -5,7 +5,7 @@
  *
  *   node src/test-relay-brain.js
  */
-const { createRelayBrain, grounding, titleName, spelledEmail } = require('./relay-brain');
+const { createRelayBrain, systemFromDescription, grounding, titleName, spelledEmail } = require('./relay-brain');
 const { SAFETY, CLOSE } = require('./scripts/rse-script');
 
 let failures = 0;
@@ -104,6 +104,42 @@ const f = (k, v) => ({ k, v });
     await brain.handle('My heat is acting up.');
     const o = await brain.handle("I'm not sure, I think it's a furnace.");
     check('a caller who names it, even unsure, is not quizzed', [has(o.say, 'vents'), brain.getData().details.systemType], [false, 'furnace']);
+  }
+
+  console.log('\n🧪 Descriptions of every kind of system are matched to the likely one');
+  {
+    const rows = [
+      ['it looks like this large cylinder, it is gray, and has pipes coming out of it', '', 'boiler or water heater'],
+      ['there are vents in the floor', 'no heat', 'furnace'],
+      ['air comes out of the vents in the ceiling', 'not cooling', 'central air'],
+      ['yeah air blows out of vents', '', 'forced-air system'],
+      ['we have those old radiators that hiss', '', 'boiler'],
+      ['no vents, we have baseboards along the walls', '', 'boiler'],
+      ['the pipes bang when it comes on', 'no heat', 'boiler'],
+      ['the floors are heated', '', 'boiler'],
+      ['it is a white unit up on the wall with a remote', '', 'mini split'],
+      ['there is one in each room near the ceiling', 'not cooling', 'mini split'],
+      ['it is the big box outside with a fan on top', 'not cooling', 'central air'],
+      ['there is a unit outside next to the house and it does both heat and cooling', '', 'heat pump'],
+      ['the thing outside by the side of the house', '', 'central air or heat pump'],
+      ['it is on the roof of the building', '', 'rooftop unit'],
+      ['it sits in the bedroom window', 'not cooling', 'window air conditioner'],
+      ['it is the little screen on the wall where you set the temperature', '', 'thermostat'],
+      ['a big metal box in the basement with a filter you slide in', 'no heat', 'furnace'],
+      ['a big metal box in the basement', 'no heat', 'furnace or boiler'],
+      ['it is in the attic, a big metal unit', 'not cooling', 'air handler'],
+      ['it has a pilot light', '', 'furnace or boiler'],
+      ['we have an oil tank in the basement', '', 'furnace or boiler'],
+      ['it is the tank that makes the hot water for the shower', '', 'water heater'],
+      ['I do not know, it is just the heat', '', null],
+      ['it is a fireplace insert', '', null],
+      ['honestly no idea', '', null],
+      ['it runs all year round', '', null],
+    ];
+    for (const [text, ctx, want] of rows) {
+      const g = systemFromDescription(text, ctx);
+      check(`"${text}"${ctx ? ` (${ctx})` : ''}`, g ? g.type : null, want);
+    }
   }
 
   console.log('\n🧪 The rules, in the old order');
