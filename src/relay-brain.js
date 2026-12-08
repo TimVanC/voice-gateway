@@ -415,6 +415,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   const waits = {};
   let idleTurns = 0; // turns with no request at all (a child, a prank, a bad line)
   let misses = 0; // caller turns in a row that moved nothing forward
+  let recapRereads = 0; // full read-backs said again because the caller talked over the start
   let offTopic = 0; // requests for something Ava does not do, before any real request
   let helloTurns = 0;
   let phonePieces = 0;
@@ -1548,6 +1549,14 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     let same = sameIn;
     const has = (f) => flags.has(f);
     const realChanges = changed.filter((c) => c !== 'intent');
+    // The read-back was cut off in its first words (phone test call 2811, Dec 8 2026: the caller talked over
+    // "Let me make", Ava then confirmed two fields and closed). Nothing was heard, so nothing is confirmed:
+    // the whole read-back is said again, twice at most.
+    if (interruptedRecap === 'early' && !realChanges.length && !has('goodbye') && recapRereads < 2) {
+      recapRereads++;
+      intakeLog('state_event', { event: 'recap_reread_after_early_cut' });
+      return say(recapText(), { recap: true });
+    }
     if (realChanges.length) {
       recapFixAsks = 0; recapUnclear = 0;
       intakeLog('field_parse', { field: realChanges.join(','), source: 'recap_correction' });

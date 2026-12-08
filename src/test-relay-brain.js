@@ -173,6 +173,23 @@ const f = (k, v) => ({ k, v });
     }
   }
 
+  console.log('\n🧪 A read-back cut off in its first words is read again in full, whatever the caller said over it (call 2811)');
+  {
+    const up = { fields: [f('intent', 'hvac_service'), f('system_type', 'mini split'), f('symptoms', 'not cooling'), f('start_time', 'last week'), f('severity', 'still running'), f('availability', 'Monday'), f('first_name', 'Carla'), f('last_name', 'Dunn'), f('phone', '9735550173')] };
+    const { brain } = liveBrain([up, { fields: [f('email', 'carla@example.com')] }, { fields: [f('street', '3 Bay Avenue'), f('city', 'Bloomfield'), f('zip', '07003')] },
+      { fields: [f('symptoms', 'not cooling'), f('system_type', 'mini split')], flags: ['hold_on'] }, { flags: ['yes'] }, { flags: ['yes'] }]);
+    await brain.handle("My mini split isn't cooling since last week, still running, Monday is good, Carla Dunn, 973-555-0173.");
+    await brain.handle('carla at example dot com');
+    let o = await brain.handle('3 Bay Avenue, Bloomfield, 07003.');
+    check('read-back', has(o.say, 'Carla Dunn'), true);
+    o = await brain.handle("No. That's it. Thanks. My mini split isn't cooling. Could you confirm that you've got the address and details correct so far?", { interruptedRecap: 'early', overlap: true });
+    check('the whole read-back again, not two fields', [has(o.say, 'Carla Dunn'), has(o.say, '3 Bay Avenue'), Boolean(o.recap)], [true, true, true]);
+    o = await brain.handle('Yes.', { interruptedRecap: 'early', overlap: true });
+    check('a yes over the start of it is not a confirmation either', has(o.say, '3 Bay Avenue'), true);
+    o = await brain.handle("Yes, that's right.");
+    check('heard in full and confirmed: the closing question', has(o.say, 'anything else'), true);
+  }
+
   console.log('\n🧪 A phone number the model miscounted is read from the words; a whole name spelled in one run stays two names (calls 2806, 2807, 2809)');
   {
     let { brain } = liveBrain([{ fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'last night'), f('severity', 'completely out'), f('availability', 'any weekday after 3'), f('first_name', 'Derek'), f('last_name', 'Olson'), f('street', '48 Laurel Avenue'), f('city', 'Livingston'), f('zip', '07039'), f('phone', '9735555016'), f('email', 'derek.olson@example.com')] }]);

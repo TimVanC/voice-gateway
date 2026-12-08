@@ -248,7 +248,11 @@ class RelaySession {
       case 'interrupt':
         console.log(`🛑 Caller interrupted after ${msg.durationUntilInterruptMs} ms: "${(msg.utteranceUntilInterrupt || '').slice(0, 60)}"`);
         // Cut into the read-back before its end: after the correction the whole read-back is said again.
-        if (this.lastWasRecap && !/(right|correct)\?\s*$/i.test(String(msg.utteranceUntilInterrupt || '').trim())) this.recapInterrupted = true;
+        if (this.lastWasRecap && !/(right|correct)\?\s*$/i.test(String(msg.utteranceUntilInterrupt || '').trim())) {
+          // Cut off in its first few words, the caller heard none of it: marked so that even a plain "yes" gets the full read-back.
+          const heard = String(msg.utteranceUntilInterrupt || '').trim().split(' ').filter(Boolean).length;
+          this.recapInterrupted = heard < 12 || Number(msg.durationUntilInterruptMs) < 5000 ? 'early' : true;
+        }
         this.interruptedSinceSay = true;
         // Something stopped Ava. If no caller words follow (her own voice echoing back, a cough, a door), she says the line again.
         if (!this.callCompleted) { this.cutOff = true; this.armResay(); }
