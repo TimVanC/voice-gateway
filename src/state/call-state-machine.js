@@ -2492,9 +2492,18 @@ function createCallStateMachine() {
         };
         
       case STATES.CONFIRMATION:
+        // The server says the recap was interrupted before it played out: a
+        // bare "yes" / "that's it" confirms nothing the caller heard, so read
+        // it back again (once; the server stops asking after one replay). A
+        // correction is still taken as a correction.
+        if (analysis && analysis.recapCutShort && (isConfirmation(lowerTranscript) || isNothingElse(lowerTranscript)) && !isCorrection(lowerTranscript)) {
+          console.log(`📋 Recap was cut short; "${transcript.substring(0, 40)}" is not a confirmation yet - reading it back again`);
+          intakeLog('state_event', { event: 'recap_replayed', transcript: transcript.substring(0, 60) });
+          return { nextState: currentState, prompt: getConfirmationPrompt(), action: 'confirm', recapReplayed: true };
+        }
         // Mark that confirmation prompt was delivered (for completion tracking)
         data._confirmationDelivered = true;
-        
+
         // RECAP IS READ-ONLY: Do not parse transcript for any field updates during confirmation.
         // The agent's recap speech must never be treated as user input (would corrupt first_name with "Tim and last name is...").
         // Only respond to yes/no/correction. If user says "no" or "something's wrong", we ask what to correct and handle in a follow-up.
@@ -3628,11 +3637,13 @@ function createCallStateMachine() {
       }
     }
     
-    // Remove common prefixes and filler phrases
+    // Remove common prefixes and filler phrases. "Sure, it's 14 Elm Street"
+    // was stored whole on Nov 5 2026, and the Sheet's address check (which
+    // wants a leading house number) then saved no address at all.
     address = address
-      .replace(/^(yeah|yes|oh|um|uh|so|well|okay|ok)[,.]?\s*/gi, '')
+      .replace(/^(?:(?:yeah|yes|yep|oh|um|uh|so|well|okay|ok|sure|all\s+right|alright|absolutely|of\s+course|right)[,.]?\s+)+/gi, '')
       .replace(/^(it would be|that would be|it'?d be|that'?d be)\s*/gi, '')
-      .replace(/^(that'?s|it'?s|it\s+is|the\s+address\s+is|address\s+is|my\s+address\s+is)\s*/gi, '')
+      .replace(/^(that'?s|it'?s|it\s+is|the\s+(?:service\s+)?address\s+is|address\s+is|my\s+address\s+is|we'?re\s+at|i'?m\s+at|it'?s\s+at|the\s+house\s+is\s+at)\s*/gi, '')
       .trim();
     
     // Remove "as in" and similar phrases (e.g., "1111, as in 1111 Elf")

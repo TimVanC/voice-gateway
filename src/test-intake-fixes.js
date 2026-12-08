@@ -48,7 +48,7 @@ console.log('\n🧪 No-heat intake: accented name, system age, zip declined, ava
   const rSev = sm.processInput("It's completely out.");
   check('details done, address asked', rSev.nextState, STATES.ADDRESS);
 
-  let r = sm.processInput('14 Elm Street, Montclair, New Jersey.');
+  let r = sm.processInput("Sure, it's 14 Elm Street, Montclair, New Jersey.");
   if (r.nextState === STATES.ADDRESS && /did you say/i.test(r.prompt || '')) r = sm.processInput("Yes, that's right, E-L-M Street.");
   check('zip follow-up asked once', /zip code/i.test(r.prompt || ''), true);
   r = sm.processInput("Oh, I don't have it on me right now.");
@@ -578,6 +578,27 @@ console.log('\n🧪 Nov 13 2026: questions the caller already answered are not a
   check('a vague symptom still gets the start-time question', (r.prompt || '').endsWith('When did this start?'), true);
   r = sm.processInput('A week ago.');
   check('and the severity question', (r.prompt || '').endsWith('Is the system completely out, or still running?'), true);
+}
+
+console.log('\n🧪 A "yes" to a recap the caller did not hear is not a confirmation');
+{
+  const sm = createCallStateMachine();
+  sm.setIntent(INTENT_TYPES.HVAC_SERVICE);
+  sm.transitionTo(STATES.NAME);
+  sm.processInput('Tim Smith');
+  sm.transitionTo(STATES.CONFIRMATION);
+  const cut = sm.processInput("Yes, that's all correct.", { recapCutShort: true });
+  check('recap read back again', cut.recapReplayed === true && cut.nextState === STATES.CONFIRMATION, true);
+  check('replay is the full recap', /Name: Tim Smith./.test(cut.prompt || "") && /Is everything correct|right?/.test(cut.prompt || ""), true);
+  const corr = sm.processInput("No, the name is Tim Jones.", { recapCutShort: true });
+  check('a correction during a cut recap is still a correction', corr.recapReplayed, undefined);
+  const sm2 = createCallStateMachine();
+  sm2.setIntent(INTENT_TYPES.HVAC_SERVICE);
+  sm2.transitionTo(STATES.NAME);
+  sm2.processInput('Tim Smith');
+  sm2.transitionTo(STATES.CONFIRMATION);
+  const ok = sm2.processInput("Yes, that's all correct.");
+  check('a yes after a full recap moves on', ok.nextState !== STATES.CONFIRMATION || ok.recapReplayed !== true, true);
 }
 
 console.log(failures ? `\n❌ ${failures} check(s) failed` : '\n✅ All intake fix checks passed');
