@@ -185,11 +185,12 @@ const SYSTEM_WORDS = [
 const SYSTEM_UNSURE = /\b(not (too |really |quite |so |a hundred percent |100% )?sure|no idea|no clue|don'?t (really |actually |even )?know|do not know|couldn'?t tell you|can'?t tell|beats me|who knows|unsure|what are (some|the) (examples|options|choices|types|kinds)|what (kinds?|types?|sorts?) (are there|is there|of systems?)|what do you mean|like what|such as)\b/i;
 const SYSTEM_HELP_Q = 'Does air blow out of vents, or do you have radiators or baseboards?';
 const SYSTEM_HELP_LINE = `No problem, I can help narrow it down. ${SYSTEM_HELP_Q}`;
-function systemFromDescription(text) {
+function systemFromDescription(text, context) {
   // "No vents, we have baseboards": what the caller says they do not have is not a clue.
   const lower = ` ${String(text || '').toLowerCase()} `.replace(/\b(no|not|without|don'?t (have|see)( any)?|there (are|is) no|there aren'?t( any)?|neither)\s+(the |a |an |any )?(vents?|ducts?|registers?|radiators?|baseboards?)\b/g, ' ');
-  const cooling = /\b(cool\w*|cold air|a\.?c\.?|air condition\w*|summer)\b/.test(lower);
-  const heating = /\b(heat\w*|warm\w*|hot air|winter)\b/.test(lower);
+  const both = lower + " " + String(context || "").toLowerCase(); // what is already known about the problem ("no heat")
+  const cooling = /\b(cool\w*|cold air|a\.?c\.?|air condition\w*|summer)\b/.test(both);
+  const heating = /\b(heat\w*|warm\w*|hot air|winter)\b/.test(both);
   if (/\b(radiators?|baseboards?|steam|hot water heat\w*)\b/.test(lower)) return { type: 'boiler', line: 'That sounds like a boiler.' };
   if (/\b(on the wall|wall[- ]mounted|wall unit|up on (the|my) wall|ductless|remote control)\b/.test(lower)) return { type: 'mini split', line: 'That sounds like a mini split.' };
   if (/\b(on the roof|roof ?top)\b/.test(lower)) return { type: 'rooftop unit', line: 'That sounds like a rooftop unit.' };
@@ -1305,7 +1306,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       const namedByCaller = Boolean(modelType) && lower.includes(modelType.split(' ')[0]);
       const unsure = has('declined') || d.systemType === 'unknown' || SYSTEM_UNSURE.test(lower);
       if (!namedByCaller && (unsure || systemHelpAsked)) {
-        const guess = systemFromDescription(lower);
+        const guess = systemFromDescription(lower, [d.symptoms, d.issueDescription].filter(Boolean).join(" "));
         if (!guess && !systemHelpAsked) {
           systemHelpAsked = true;
           d.systemType = null; d.systemTypeUncertain = false;
