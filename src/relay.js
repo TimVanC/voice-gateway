@@ -41,7 +41,6 @@ const RELAY_BRAIN_WARM = (process.env.RELAY_BRAIN_WARM || 'on').toLowerCase() !=
 // after the same wait, and hang up on the third silence. ConversationRelay
 // sends nothing while the line is quiet, so the timer is ours.
 const RELAY_SILENCE_MS = Number(process.env.RELAY_SILENCE_MS ?? 9000);
-// Roughly how long the voice takes to say a line (v4 turbo, measured Nov 2026).
 // How long after a caller turn "Okay." is sent when the turn needs the model (-1 turns it off).
 // Off since Nov 18 2026: on a real call the "Okay." before every answer sounded out of place.
 const RELAY_EARLY_ACK_MS = Number(process.env.RELAY_EARLY_ACK_MS ?? -1);
@@ -52,6 +51,7 @@ const RELAY_ECHO_FILTER = (process.env.RELAY_ECHO_FILTER || '').toLowerCase() ==
 const RELAY_PARTIAL_PROMPTS = (process.env.RELAY_PARTIAL_PROMPTS || 'on').toLowerCase() === 'on' ? 'true' : 'false';
 // Without unfinished prompts there is no sign the caller is still talking, so the wait is longer.
 const RELAY_RESAY_MS = Number(process.env.RELAY_RESAY_MS ?? (RELAY_PARTIAL_PROMPTS === 'true' ? 2500 : 4500));
+// Roughly how long the voice takes to say a line (measured on v4 turbo, Nov 2026; the default voice is now turbo v2.5).
 const SPEECH_MS_PER_CHAR = Number(process.env.RELAY_SPEECH_MS_PER_CHAR ?? 75);
 const estimateSpeakMs = (text) => (SPEECH_MS_PER_CHAR ? 500 + String(text || '').length * SPEECH_MS_PER_CHAR : 0);
 
@@ -78,7 +78,8 @@ const RELAY_TURN_HOLD_SHORT_MS = Number(process.env.RELAY_TURN_HOLD_SHORT_MS ?? 
 // room noises cut her off several times on a real call from a quiet room (Nov 18 2026).
 const RELAY_INTERRUPT_SENSITIVITY = process.env.RELAY_INTERRUPT_SENSITIVITY || 'low';
 // Words the transcriber should expect: the trade's vocabulary and the towns callers live in.
-const HINTS = 'Ava,RSE Energy,HVAC,mini split,ductless,heat pump,furnace,boiler,thermostat,generator,Generac,Cummins,maintenance plan,membership,Home Comfort Plan,Energy Efficiency Program,New Jersey,Montclair,Madison,Morristown,Chatham,Summit,Livingston,Millburn,Short Hills,Maplewood,West Orange,Verona,Caldwell,West Caldwell,Glen Ridge,Bloomfield,Parsippany,Florham Park,Mendham,Bernardsville,Basking Ridge,Denville,Randolph,Boonton,Mountain Lakes,Fairfield,Dover,Chester';
+// "Weekdays" is here because it was heard as "Wednesdays" on a real call (Dec 10 2026).
+const HINTS = 'Ava,RSE Energy,HVAC,mini split,ductless,heat pump,furnace,boiler,thermostat,generator,Generac,Cummins,maintenance plan,membership,Home Comfort Plan,Energy Efficiency Program,weekdays,weekday mornings,weekday afternoons,weekends,New Jersey,Montclair,Madison,Morristown,Chatham,Summit,Livingston,Millburn,Short Hills,Maplewood,West Orange,Verona,Caldwell,West Caldwell,Glen Ridge,Bloomfield,Parsippany,Florham Park,Mendham,Bernardsville,Basking Ridge,Denville,Randolph,Boonton,Mountain Lakes,Fairfield,Dover,Chester';
 // Twilio's tokens-played does not always arrive (demo call Nov 9 2026: the
 // line stayed open 8 s after the goodbye). The fail-safe is sized to the
 // goodbye itself: time for the voice to start, the words, and a beat.

@@ -47,6 +47,9 @@ const SAFETY = {
 const CALLER_INFO = {
   name: "Can I get your first and last name?",
   phone: "What's the best phone number to reach you?",
+  // Asked instead when the caller's number came through with the call (Tim, Dec 10 2026).
+  phone_caller_id: "Is the best phone number the one you're calling from, or a different one?",
+  phone_other: "What's the best number to reach you?",
   email: {
     primary: "And what's the best email for updates?",
     optional: "That's optional. Phone is fine."

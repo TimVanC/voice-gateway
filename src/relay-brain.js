@@ -184,7 +184,7 @@ const SYSTEM_WORDS = [
 ];
 // A caller who does not know what system they have gets one helping question, and a description
 // ("a big gray cylinder with pipes") is matched to the likely system instead of being passed over.
-const SYSTEM_UNSURE = /\b(not (too |really |quite |so |a hundred percent |100% )?sure|no idea|no clue|don'?t (really |actually |even )?know|do not know|couldn'?t tell you|can'?t tell|beats me|who knows|unsure|what are (some|the) (examples|options|choices|types|kinds)|what (kinds?|types?|sorts?) (are there|is there|of systems?)|what do you mean|like what|such as)\b/i;
+const SYSTEM_UNSURE = /\b(not (too |really |quite |so |exactly |entirely |totally |completely |very |all that |that |even |a hundred percent |100% )?sure|no idea|no clue|don'?t (really |actually |even )?know|do not know|couldn'?t tell you|can'?t tell|beats me|who knows|unsure|what are (some|the) (examples|options|choices|types|kinds)|what (kinds?|types?|sorts?) (are there|is there|of systems?)|what do you mean|like what|such as)\b/i;
 const SYSTEM_HELP_Q = 'Does air blow out of vents, or do you have radiators or baseboards?';
 const SYSTEM_HELP_LINE = `No problem, I can help narrow it down. ${SYSTEM_HELP_Q}`;
 function systemFromDescription(text, context) {
@@ -200,7 +200,11 @@ function systemFromDescription(text, context) {
   if (/\b(thermostat|set(s|ting)? the temp\w*|temperature (control|dial|display|setting|panel|thing)|(dial|screen|display|control|buttons?) on the wall|digital (screen|display)|turn (it|the heat|the temperature|the air) (up|down))\b/.test(lower)) return is('thermostat');
   if (/\b(window unit|(in|sits in|sticks out of|hangs out of|mounted in) (the|my|a|our) (\w+ )?window)\b/.test(lower)) return is('window air conditioner');
   if (/\b(on the roof|roof ?top|up on (the|our) roof)\b/.test(lower)) return is('rooftop unit');
-  if (/\b(radiators?|baseboards?|steam|radiant|heated floors?|floors? (are|is|get) (heated|warm)|floor heat\w*|hot water heat\w*|pipes? (that |which )?(bang|knock|clank|hiss)\w*|hiss\w*|pressure gauge)\b/.test(lower)) return is('boiler');
+  if (/\b(radiators?|baseboards?|steam|radiant|heated floors?|floors? (are|is|get) (heated|warm)|floor heat\w*|hot water heat\w*|pipes? (that |which )?(bang|knock|clank|hiss)\w*|hiss\w*|pressure gauge)\b/.test(lower)) {
+    // The caller's own clue is said back, so the guess is one they can follow (Tim, Dec 10 2026).
+    const clue = /\bradiators?\b/.test(lower) ? 'radiators' : /\bbaseboards?\b/.test(lower) ? 'baseboard heat' : null;
+    return is('boiler', clue ? `With ${clue}, that means you have a boiler.` : undefined);
+  }
   if (/\b(on the wall|on (the|my|our) \w+ wall|wall[- ]mounted|wall unit|up on (the|my) wall|high on the wall|near the ceiling|above the (door|window|bed|couch)|ductless|remote( control)?)\b/.test(lower)) return is('mini split');
   if (/\b(oil tank|propane|fuel tank)\b/.test(lower)) return is('furnace or boiler', 'That sounds like a furnace or a boiler.');
   if (/\b(hot water (for|in|to|at) (the |my |our )?(shower|sink|taps?|faucets?|kitchen|bath\w*)|showers?|faucets?|water heater)\b/.test(lower)) return is('water heater', "That sounds like a water heater. I'll note it so the team can confirm.");
@@ -230,7 +234,7 @@ const FREE_TEXT_SLOTS = { availability: 'availability', symptoms: 'symptoms', st
 // Which fields answer which question: a field the caller was just asked for is taken as given,
 // any other must be found in the caller's own words (see grounding below).
 const SLOT_FIELDS = {
-  name: ['first_name', 'last_name'], last_name: ['last_name', 'first_name'], name_spelling: ['last_name'], phone: ['phone', 'phone_ext'], email: ['email'], email_spelling: ['email'],
+  name: ['first_name', 'last_name'], last_name: ['last_name', 'first_name'], name_spelling: ['last_name'], phone: ['phone', 'phone_ext'], email: ['email'], email_spelling: ['email'], email_letter: ['email'],
   street: ['street', 'unit', 'city', 'state', 'zip'], city: ['city', 'state', 'zip'], zip: ['zip', 'state'], availability: ['availability'],
   system_type: ['system_type', 'system_age'], symptoms: ['symptoms', 'severity', 'start_time'], start_time: ['start_time'], severity: ['severity'],
   generator_type: ['generator_type'], generator_issue: ['generator_issue'], property_type: ['property_type'], brand: ['brand'],
@@ -297,6 +301,83 @@ function emailFromWords(text) {
 function spokenEmail(email) {
   return String(email).replace(/@/g, ' at ').replace(/\./g, ' dot ').replace(/_/g, ' underscore ').replace(/-/g, ' dash ').replace(/\s+/g, ' ').trim();
 }
+/**
+ * How the read-back says an email whose name part is built from the caller's own name: "timvancau" with
+ * Timothy Van Cauwenberge on file is said "tim van cau", pieces the voice can pronounce, not one made-up word.
+ */
+function emailForSpeech(email, names = []) {
+  const [local, domain] = String(email).split('@');
+  const words = names.flatMap((n) => String(n || '').toLowerCase().split(/[^a-z]+/)).filter((w) => w.length >= 3);
+  const said = String(local || '').split(/([^a-z]+)/).map((run) => {
+    if (!/^[a-z]+$/.test(run) || !words.length) return run;
+    const out = [];
+    let rest = '';
+    for (let i = 0; i < run.length;) {
+      let hit = 0;
+      for (const w of words) {
+        let k = 0;
+        while (k < w.length && run[i + k] === w[k]) k++;
+        if (k >= 3 && k > hit) hit = k;
+      }
+      if (hit) { if (rest) out.push(rest); rest = ''; out.push(run.slice(i, i + hit)); i += hit; } else { rest += run[i]; i++; }
+    }
+    if (rest) out.push(rest);
+    return out.join(' ');
+  }).join('');
+  return spokenEmail(`${said}@${domain}`);
+}
+
+// Letters that are heard as one another when a caller spells over the phone ("v" came through as "b" twice on a
+// real call, Dec 10 2026: timvancau@ was saved as timbancau@).
+const SOUND_ALIKE_LETTERS = ['bcdegptvz', 'mn', 'fs'];
+const LETTER_WORDS = { b: 'boy', c: 'Charlie', d: 'David', e: 'Edward', f: 'Frank', g: 'George', m: 'Mary', n: 'Nancy', p: 'Peter', s: 'Sam', t: 'Tom', v: 'Victor', z: 'zebra' };
+const LETTER_NAMES = { bee: 'b', cee: 'c', dee: 'd', gee: 'g', pee: 'p', tee: 't', vee: 'v', zee: 'z', zed: 'z', em: 'm', en: 'n', eff: 'f', ess: 's' };
+const soundAlikeLetters = (a, b) => a !== b && SOUND_ALIKE_LETTERS.some((g) => g.includes(a) && g.includes(b));
+/**
+ * Does the email hold the caller's name with one sound-alike letter different ("timbancau" for Van Cauwenberge)?
+ * Either could be the mishearing, so Ava asks which letter it is. Returns { at, heard, name } or null.
+ */
+function emailLetterDoubt(email, names = []) {
+  const local = String(email || '').split('@')[0].toLowerCase();
+  const az = (x) => String(x || '').toLowerCase().replace(/[^a-z]/g, '');
+  const known = [...new Set(names.flatMap((n) => [az(n), ...String(n || '').split(/\s+/).map(az)]))].filter((n) => n.length >= 5);
+  let best = null;
+  for (const n of known) {
+    if (local.includes(n.slice(0, 5))) continue; // written the same way: nothing to doubt
+    for (let i = 0; i < local.length; i++) {
+      let k = 0;
+      let miss = -1;
+      while (i + k < local.length && k < n.length) {
+        if (local[i + k] === n[k]) { k++; continue; }
+        if (miss < 0 && soundAlikeLetters(local[i + k], n[k])) { miss = k; k++; continue; }
+        break;
+      }
+      const len = miss === k - 1 ? k - 1 : k; // a difference in the last place compared proves nothing
+      if (miss >= 0 && miss < len && len >= 5 && (!best || len > best.len)) best = { at: i + miss, heard: local[i + miss], name: n[miss], len };
+    }
+  }
+  return best && LETTER_WORDS[best.heard] && LETTER_WORDS[best.name] ? best : null;
+}
+/** "V as in Victor" / "it's a V" / "the first one" -> which of the two letters the caller chose (a was offered first), or null. */
+function pickLetter(text, a, b) {
+  const lower = String(text || '').toLowerCase();
+  const found = new Set();
+  const re = /\b(?:as in|like|for)\s+([a-z]+)/g;
+  let m;
+  while ((m = re.exec(lower))) if (m[1][0] === a || m[1][0] === b) found.add(m[1][0]);
+  if (found.size === 1) return [...found][0];
+  if (found.size > 1) return null;
+  for (const w of lower.split(/[^a-z]+/).filter(Boolean)) {
+    const l = w.length === 1 ? w : LETTER_NAMES[w] || (w === LETTER_WORDS[a].toLowerCase() ? a : w === LETTER_WORDS[b].toLowerCase() ? b : null);
+    if (l === a || l === b) found.add(l);
+  }
+  if (found.size === 1) return [...found][0];
+  if (found.size > 1) return null;
+  if (/\b(first|former)\b/.test(lower) && !/\b(second|latter)\b/.test(lower)) return a;
+  if (/\b(second|latter)\b/.test(lower) && !/\b(first|former)\b/.test(lower)) return b;
+  return null;
+}
+
 /** After a correction the name part is spelled out, one character at a time. */
 function spelledEmail(email) {
   const [local, domain] = String(email).split('@');
@@ -420,7 +501,6 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   let helloTurns = 0;
   let phonePieces = 0;
   let emailPieces = 0;
-  let emailSpelledOut = false; // the caller spelled the email: the read-back does not try to pronounce it
   let messageIntro = false;
   let talkedOver = false;
   let helloWaited = false;
@@ -432,6 +512,10 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   let outOfScopeTurns = 0;
   let systemHelpAsked = false; // the caller did not know the system type and was asked one helping question
   let systemHelpRepeated = false; // ... and it was said again because the caller asked a question or talked over it
+  let otherNumberWanted = false; // offered the number they are calling from, the caller wants a different one
+  let emailDoubt = null; // { email, at, heard, name, q }: one letter of the email that may have been misheard
+  let emailChecked = null; // the address that was last compared with the name
+  let lastAckTurn = -9; // the caller turn at which Ava last opened her line with an acknowledgement
   const declined = new Set();
   const prepared = new Map(); // transcript -> promise of a model read started while the turn was still held
 
@@ -472,10 +556,13 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       else want('last_name', 'And your last name?', !data.lastName && !declined.has('name'));
       // "Smith" is not asked about. "Ayar" (said "Iyer") and "Van Cauwenberge" are: the transcriber writes what it hears.
       want('name_spelling', SPELL_QUESTION, Boolean(data.firstName && data.lastName) && !nameSpelled && needsSpelling(data.lastName));
-      want('phone', CALLER_INFO.phone, !phoneGiven);
+      // The number came with the call: the caller only has to say "this one", or give another (Tim, Dec 10 2026).
+      want('phone', otherNumberWanted ? CALLER_INFO.phone_other : normalizePhone(callerNumber) ? CALLER_INFO.phone_caller_id : CALLER_INFO.phone, !phoneGiven);
       want('email', CALLER_INFO.email.primary, !data.email && !message);
       // "john.smith" is not asked about. "ramish.ayer" (said "ramesh dot iyer") is: read back as words it sounds right.
       want('email_spelling', EMAIL_SPELL_QUESTION, Boolean(data.email) && !emailSure && !message);
+      // The email holds the caller's name with one sound-alike letter different: ask which letter it is.
+      want('email_letter', emailDoubt ? emailDoubt.q : '', Boolean(emailDoubt) && Boolean(data.email) && !message);
     };
     // The problem first, then who is calling (Tim, Dec 8 2026): the caller rang about the problem, so
     // Ava goes straight into it and takes the name, number, email and address at the end.
@@ -536,7 +623,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       case 'safety': return STATES.SAFETY_CHECK;
       case 'name': case 'last_name': case 'name_spelling': return STATES.NAME;
       case 'phone': return STATES.PHONE;
-      case 'email': case 'email_spelling': return STATES.EMAIL;
+      case 'email': case 'email_spelling': case 'email_letter': return STATES.EMAIL;
       case 'street': case 'city': case 'zip': return STATES.ADDRESS;
       case 'availability': return STATES.AVAILABILITY;
       default: return STATES.DETAILS_BRANCH;
@@ -787,6 +874,8 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   const lettersOnly = (t) => t.replace(/[^a-z']+/gi, ' ').trim();
   /** Is Ava waiting for a yes or a no (so "yeah" and "sure" are answers, not thinking noises)? */
   const yesNoPending = () => stage !== 'intake' || lastSlot === 'safety' || pendingTransferOffer || /(right|correct)\?\s*$/i.test(lastQuestion);
+  /** "The one you're calling from, or a different one?" is waiting for its answer ("yeah" is an answer here too). */
+  const phoneChoicePending = () => stage === 'intake' && lastSlot === 'phone' && lastQuestion === CALLER_INFO.phone_caller_id;
 
   /** Turns a pattern reads with certainty: no model call, no delay. */
   function fastPath(t) {
@@ -833,6 +922,13 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       const rest = lettersOnly(spoken.replace(/\d/g, ' ')).toLowerCase();
       if (phone && digitsOf(spoken).length <= 11 && rest.length <= 40 && !/\b(ext|extension|wait|hold|sorry|actually|no)\b/.test(rest) && !/\?/.test(t)) {
         return { fields: [{ k: 'phone', v: phone }], flags: [], reply: '' };
+      }
+      // "The one I'm calling from." / "Yeah, this one." / "A different one.": no number said, so no model needed.
+      if (phoneChoicePending() && digitsOf(spoken).length < 3 && words.length <= 14 && !/\?/.test(t)) {
+        const same = /^(yes|yeah|yep|yup|sure|correct)\b|\b(calling (you )?(from|on|with)|this (one|number|phone)|same (one|number)|the one i'?m (on|using|calling)|that one|(that|this|it)('?s| is) (fine|good|best|the best|the one|okay|ok))\b/.test(lower);
+        const other = /^(no|nope|nah)\b|\b(different|another|other (one|number)|not this|separate)\b/.test(lower);
+        if (same && !other) return { fields: [], flags: ['use_caller_id'], reply: '' };
+        if (other && !same) return { fields: [], flags: [], reply: '', otherNumber: true };
       }
     }
     if (stage === 'recap') {
@@ -931,7 +1027,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     const words = lettersOnly(lower).split(/\s+/).filter(Boolean);
     if (/\?/.test(lower)) return null;
     if (HOLD_ON.test(lower) && words.length <= 9) return 'hold';
-    if ((yesNoPending() || EITHER_OR.has(lastSlot) ? FILLER_STRICT : FILLER_ONLY).test(lower)) return 'filler';
+    if ((yesNoPending() || EITHER_OR.has(lastSlot) || phoneChoicePending() || lastSlot === 'email_letter' ? FILLER_STRICT : FILLER_ONLY).test(lower)) return 'filler';
     return null;
   }
 
@@ -972,14 +1068,33 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   }
 
   // ----- what Ava says ---------------------------------------------------------
-  function ack(t, flags) {
-    // No filler between questions (Tim, Nov 18 2026: 'Okay', 'Got it', 'Sorry to hear that' sounded out of place on a real call).
-    return '';
+  /**
+   * A short word before the next question, where a person would say one.
+   *
+   * An acknowledgement before every question sounded out of place (Tim, Nov 18 2026) and none at all sounded
+   * abrupt (Tim, Dec 10 2026). So: one that fits what was just said where there is one (sympathy for a
+   * breakdown, once a call; the availability said back; thanks for a name or an email), a plain "Okay." or
+   * "Got it." otherwise, and never a plain one on two turns running or in front of a question that already
+   * starts with "And".
+   */
+  const PLAIN_ACKS = ['Okay.', 'Got it.', 'Alright.'];
+  function ack(t, flags, answered, next, changed = []) {
+    if (!next || talkedOver) return '';
+    const d = data.details;
+    const breakdown = !routine && !flags.has('routine_maintenance') && (data.intent === INTENT_TYPES.HVAC_SERVICE || (data.intent === INTENT_TYPES.GENERATOR && d.generatorType !== 'new'));
+    if (breakdown && !empathyUsed && ['intent', 'symptoms', 'generator_issue'].includes(answered) && URGENT.test(t || '')) { empathyUsed = true; return 'Sorry to hear that.'; }
+    if (answered === 'intent') return IN_SCOPE.has(data.intent) && callerTurns <= 2 ? 'Sure, I can help with that.' : '';
+    // Said back at once: "weekdays" heard as "Wednesdays" is caught here, not lost in the long read-back (real call, Dec 10 2026).
+    if (answered === 'availability' && changed.includes('availability') && data.availability && data.availability.split(/\s+/).length <= 8) return `${cap(data.availability)}, got it.`;
+    if (['name', 'last_name', 'email'].includes(answered)) return 'Thank you.';
+    if (/^And\b/.test(next.q) || callerTurns - lastAckTurn < 2) return '';
+    return PLAIN_ACKS[ackIndex++ % PLAIN_ACKS.length];
   }
   function ask(slot, prefix) {
     lastSlot = slot.key;
     lastQuestion = slot.q;
     if (slot.key === 'safety') { if (safety === 'unasked') safety = 'asked'; else if (safety === 'recheck') recheckAsked = true; }
+    if (prefix) lastAckTurn = callerTurns;
     return say(`${prefix ? `${prefix} ` : ''}${slot.q}`);
   }
   function say(text, extra = {}) {
@@ -1058,14 +1173,13 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   /** The read-back, in the labelled form src/pipeline/speech-shaping.js turns into speech. */
   function recapText(intro) {
     const parts = [intro || CONFIRMATION.intro];
-    // A hard surname is not said aloud in the read-back: the voice slid into a Dutch accent on 'Van Cauwenberge' and stayed
-    // there for the rest of it (real call, Nov 18 2026). The caller spelled it; the first name is enough to confirm who this is.
-    const hardName = Boolean(data.lastName) && needsSpelling(data.lastName);
-    const name = hardName ? [data.firstName, nameSpelled ? 'last name as you spelled it' : ''].filter(Boolean).join(', ') : [data.firstName, data.lastName].filter(Boolean).join(' ');
+    // A spelled last name and a spelled email are said aloud (Tim, Dec 10 2026: "as you spelled it" told the caller
+    // nothing about what was saved). They were left unsaid from Nov 18 2026 because the voice slid into a Dutch accent
+    // on 'Van Cauwenberge' and kept it for the rest of the read-back: listen for that on the next real call.
+    const name = [data.firstName, data.lastName].filter(Boolean).join(' ');
     if (name) parts.push(`Name: ${name}.`);
     if (phoneGiven && data.phone) parts.push(`Phone: ${data.phone}${data.phoneExt ? `, extension ${data.phoneExt}` : ''}.`);
-    // A spelled address is not pronounced either (it usually holds the same hard name): only the part after the at sign is said.
-    if (data.email) parts.push(`Email: ${emailSpelledOut ? `as you spelled it, at ${spokenEmail(data.email.split("@")[1])}` : spokenEmail(data.email)}.`);
+    if (data.email) parts.push(`Email: ${emailForSpeech(data.email, [data.firstName, data.lastName])}.`);
     if (data.address) parts.push(`Address: ${addressLine()}.`);
     const sys = systemLine();
     if (sys) parts.push(`System: ${sys}.`);
@@ -1177,6 +1291,24 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       if (yes) { data.phone = normalizePhone(callerNumber); phoneGiven = true; data._phoneLocked = true; const after = plan()[0]; return after ? ask(after, 'Thanks.') : enterRecap(); }
       declined.delete('phone'); // they may be saying the right number in this very turn: read it normally
     }
+
+    // "Is that V as in Victor, or B as in boy?": the caller's choice is written into the email.
+    if (stage === 'intake' && lastSlot === 'email_letter' && emailDoubt && emailDoubt.email === data.email) {
+      const pick = pickLetter(lower, emailDoubt.name, emailDoubt.heard);
+      if (pick) {
+        if (pick !== emailDoubt.heard) {
+          const [local, domain] = data.email.split('@');
+          data.email = `${local.slice(0, emailDoubt.at)}${pick}${local.slice(emailDoubt.at + 1)}@${domain}`;
+          notes.push(`email was first heard with "${emailDoubt.heard}" where the caller confirmed "${pick}"`);
+        }
+        intakeLog('field_parse', { field: 'email', source: 'letter_confirmed', changed: pick !== emailDoubt.heard });
+        emailChecked = data.email;
+        emailDoubt = null;
+        const after = plan()[0];
+        return after ? ask(after, 'Thank you.') : enterRecap();
+      }
+    }
+    const phoneChoice = phoneChoicePending();
 
     // A pending offer to transfer (made to a caller we cannot understand or help).
     if (pendingTransferOffer) {
@@ -1321,13 +1453,11 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       nameSpelled = true; spelledNow = true; spellFixTurn = callerTurns;
       intakeLog('field_parse', { field: 'last_name', source: 'spelled' });
     } else if (data.lastName && (turn.lastParsed || (changed.includes('name') && spelledIn(t, data.lastName)))) nameSpelled = true;
-    // An address spelled without being asked is as good as one spelled when asked.
-    if (turn.emailParsed && data.email) emailSpelledOut = true;
     if (turn.emailParsed && data.email && pendingKey !== 'email_spelling') emailSure = emailIsPlain(data.email, t, nameSpelled ? data.lastName : '');
     // The email was spelled when asked, or came out the same on a second try: it is not asked about again.
     let emailSpelledNow = false;
     if (pendingKey === 'email_spelling' && data.email && turn.fields.some((x) => x.k === 'email') && (turn.emailSpelled || turn.emailParsed || changed.includes('email') || (attempts.email_spelling || 0) >= 1)) {
-      emailSure = true; emailSpelledNow = true; emailSpelledOut = true;
+      emailSure = true; emailSpelledNow = true;
       intakeLog('field_parse', { field: 'email', source: turn.emailSpelled || changed.includes('email') ? 'spelled' : 'repeated' });
       if (!turn.emailSpelled && !changed.includes('email')) notes.push('email was said twice but not spelled: confirm it on the callback');
       const fn = firstNameFromEmail(data.firstName, data.email);
@@ -1337,7 +1467,23 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     assist(lower, extractFailures > 0);
     // Billing, a job inquiry, a vendor: no call type fits, so Ava takes a message (name, number, what it is about).
     if (!data.intent && data.details.helpNeeded && stage === 'intake' && !intentGivenUp) { intentGivenUp = true; messageIntro = true; }
-    if (has('use_caller_id') && !phoneGiven && callerNumber && normalizePhone(callerNumber)) { data.phone = normalizePhone(callerNumber); phoneGiven = true; }
+    // "The one I'm calling from" (or a plain "yes" to that question): the number that came with the call is saved.
+    let usedCallerId = false;
+    if ((has('use_caller_id') || (phoneChoice && has('yes') && !has('no') && !turn.otherNumber)) && !phoneGiven && normalizePhone(callerNumber)) {
+      data.phone = normalizePhone(callerNumber); phoneGiven = true; data._phoneLocked = true; usedCallerId = true;
+      intakeLog('field_parse', { field: 'phone', source: 'caller_id' });
+    }
+    // The email is compared with the name once it is on file: one sound-alike letter apart is asked about.
+    if (emailDoubt && emailDoubt.email !== data.email) emailDoubt = null;
+    if (stage === 'intake' && data.email && data.email !== emailChecked && data.lastName && (nameSpelled || !needsSpelling(data.lastName))) {
+      emailChecked = data.email;
+      const doubt = emailLetterDoubt(data.email, [data.lastName, data.firstName]);
+      if (doubt) {
+        const side = (l) => `${l.toUpperCase()} as in ${LETTER_WORDS[l]}`;
+        emailDoubt = { ...doubt, email: data.email, q: `One quick check on the email: is that ${side(doubt.name)}, or ${side(doubt.heard)}?` };
+        intakeLog('field_parse', { field: 'email', source: 'letter_in_doubt', heard: doubt.heard, name: doubt.name });
+      }
+    }
     if (has('no_email')) declined.add('email');
     if (data.intent && IN_SCOPE.has(data.intent)) outOfScopeSaid = false;
     let reply = gateReply(turn.reply, t, flags);
@@ -1393,6 +1539,12 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       if (!changed.includes('availability')) changed.push('availability');
       intakeLog('field_parse', { field: 'availability', source: 'urgent_words', value: data.availability });
     }
+    // "A different one." with no number yet: ask for it, plainly.
+    if (phoneChoice && !phoneGiven && !otherNumberWanted && !has('use_caller_id') && (turn.otherNumber || has('no') || /\b(different|another|other (one|number))\b/.test(lower))) {
+      otherNumberWanted = true;
+      lastQuestion = CALLER_INFO.phone_other;
+      return say(`Sure. ${lastQuestion}`);
+    }
     let systemNote = '';
     if (lastSlot === 'system_type' && before && before.key === 'system_type') {
       const d = data.details;
@@ -1429,7 +1581,8 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
         d.systemTypeUncertain = true;
         if (guess) {
           d.systemType = guess.type;
-          systemNote = guess.line;
+          // A caller who was not sure is told it is fine, and what their description means (Tim, Dec 10 2026).
+          systemNote = `${unsure ? 'No problem.' : 'Okay.'} ${guess.line}`;
         } else if (!modelType) {
           d.systemType = 'unknown';
           systemNote = described ? "Thanks, I'll pass that description to the team." : 'No problem, the team can sort that out.';
@@ -1437,6 +1590,17 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
         if ((guess || described) && !notes.some((x) => x.startsWith('caller described the system'))) notes.push(`caller described the system: "${t.slice(0, 140)}"`);
         if (!changed.includes('system')) changed.push('system');
         intakeLog('field_parse', { field: 'system_type', source: guess ? 'described' : modelType ? 'model' : 'unknown', value: d.systemType });
+      } else if (!namedByCaller) {
+        // "I have radiators." said with no doubt: the system is still a reading of a description, so Ava says what she took it to be.
+        const guess = systemFromDescription(lower, [d.symptoms, d.issueDescription].filter(Boolean).join(' '));
+        if (guess && (!modelType || guess.type === modelType)) {
+          d.systemType = guess.type;
+          d.systemTypeUncertain = true;
+          systemNote = `Okay. ${guess.line}`;
+          if (!notes.some((x) => x.startsWith('caller described the system'))) notes.push(`caller described the system: "${t.slice(0, 140)}"`);
+          if (!changed.includes('system')) changed.push('system');
+          intakeLog('field_parse', { field: 'system_type', source: 'described', value: d.systemType });
+        }
       }
     }
     let next = plan()[0];
@@ -1518,6 +1682,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
         if (next.key === 'intent') intentGivenUp = true; else declined.add(next.key);
         if (next.key === 'name_spelling') notes.push('last name was not spelled: check the spelling on the callback');
         if (next.key === 'email_spelling') notes.push('email was not spelled: confirm it on the callback');
+        if (next.key === 'email_letter' && emailDoubt) { notes.push(`one letter of the email may be "${emailDoubt.name}" or "${emailDoubt.heard}": confirm it on the callback`); emailDoubt = null; }
         if (next.key === 'phone' && !callerIdAsked && normalizePhone(callerNumber)) {
           callerIdAsked = true;
           pendingCallerIdConfirm = true;
@@ -1539,10 +1704,11 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     // No letter-by-letter read-back: it went straight on to the next question, so there was no moment to correct it anyway (Tim, Nov 18 2026).
     if (spelledNow) prefix = `${reply ? `${reply} ` : ''}Thank you.`;
     if (systemNote) prefix = systemNote;
+    if (!prefix && usedCallerId) prefix = "Okay, I'll use this number.";
     if (!prefix) {
       if (before && before.key === 'safety' && safety === 'cleared' && lastSlot === 'safety') prefix = SAFETY.all_clear;
       else if (has('no_email') || has('declined')) prefix = 'No problem.';
-      else prefix = ack(t, flags);
+      else prefix = ack(t, flags, before ? before.key : lastSlot, next, changed);
     }
     if (!next) return enterRecap(reply ? `${reply} ${CONFIRMATION.intro}` : undefined);
     return ask(next, prefix);
@@ -1725,4 +1891,4 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   };
 }
 
-module.exports = { createRelayBrain, systemFromDescription, BRAIN_PROMPT, TURN_SCHEMA, FIELD_KEYS, FLAGS, normalizePhone, normalizeEmail, spokenEmail, spelledEmail, grounding, titleName };
+module.exports = { createRelayBrain, systemFromDescription, emailForSpeech, emailLetterDoubt, pickLetter, BRAIN_PROMPT, TURN_SCHEMA, FIELD_KEYS, FLAGS, normalizePhone, normalizeEmail, spokenEmail, spelledEmail, grounding, titleName };

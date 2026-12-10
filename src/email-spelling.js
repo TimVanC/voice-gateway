@@ -174,6 +174,11 @@ function parseEmailSpelling(text, heardEmail = '') {
     if (segs[i + 1] && segs[i + 1].t === 'W' && closeness(segs[i + 1].v, s.v) >= 0.5) drop.add(i + 1);
   });
   if (coversHeard) segs.forEach((s, i) => { if (s.t === 'W' && i < firstLetters) drop.add(i); });
+  // "That would be ten ten Caldwell, t i m b a n c a u" (real call, Dec 10 2026): the address was said as a word, heard as
+  // something else entirely, then spelled. A long run of letters at the end is the address; what was said before it is not.
+  const lastSeg = segs.length - 1;
+  if (lastSeg > 0 && segs[lastSeg].t === 'L' && segs[lastSeg].v.length >= 5 && !segs.slice(0, lastSeg).some((s) => s.t === 'L' || s.t === 'S')
+    && segs.slice(0, lastSeg).some((s, i) => s.t === 'W' && !drop.has(i))) segs.slice(0, lastSeg).forEach((_, i) => drop.add(i));
   const kept = segs.filter((s, i) => !drop.has(i));
   if (kept.filter((s) => s.t === 'W').length > 2) return null; // a sentence, not a spelling
   let local = kept.map((s) => s.v).join('').replace(/[._-]{2,}/g, (m) => m[0]).replace(/^[._-]+|[._-]+$/g, '');

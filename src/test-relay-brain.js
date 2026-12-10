@@ -5,7 +5,9 @@
  *
  *   node src/test-relay-brain.js
  */
-const { createRelayBrain, systemFromDescription, grounding, titleName, spelledEmail } = require('./relay-brain');
+const { createRelayBrain, systemFromDescription, grounding, titleName, spelledEmail, emailForSpeech, emailLetterDoubt, pickLetter } = require('./relay-brain');
+const { shapeForSpeech: speech } = require('./pipeline/speech-shaping');
+const { spelledEmailIn } = require('./unprompted-spelling');
 const { SAFETY, CLOSE } = require('./scripts/rse-script');
 
 let failures = 0;
@@ -90,7 +92,7 @@ const f = (k, v) => ({ k, v });
     let o = await brain.handle('I have no idea.');
     check('"no idea" gets the helping question', has(o.say, 'vents'), true);
     o = await brain.handle('No vents, we have baseboards.');
-    check('baseboards is a boiler', [has(o.say, 'That sounds like a boiler.'), brain.getData().details.systemType], [true, 'boiler']);
+    check('baseboards is a boiler, said with the caller\'s own clue', [has(o.say, 'Okay. With baseboard heat, that means you have a boiler.'), brain.getData().details.systemType], [true, 'boiler']);
   }
   {
     const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service')] }, { flags: ['declined'] }, { flags: ['declined'] }]);
@@ -496,7 +498,7 @@ const f = (k, v) => ({ k, v });
     await brain.handle('Just the one system.');
     await brain.handle('8 Orchard Road, Chatham, 07928.');
     o = await brain.handle('Friday morning.');
-    check('the read-back does not say the hard surname aloud', [has(o.say, 'Name: Tim, last name as you spelled it.'), has(o.say, 'Cauwenberge')], [true, false]);
+    check('the read-back says the spelled surname aloud', [has(o.say, 'Name: Tim Van Cauwenberge.'), has(o.say, 'as you spelled it')], [true, false]);
     o = await brain.handle('The last name is Van Cowenberg.');
     check('the name said aloud again does not replace the spelling', brain.getData().lastName, 'Van Cauwenberge');
     check('Ava says how she has it spelled', has(o.say, 'last name spelled V, A, N, space, C, A, U'), true);
@@ -688,7 +690,7 @@ const f = (k, v) => ({ k, v });
       await c.brain.handle('12 Laurel Avenue, Madison, New Jersey 07940.');
       const r = await c.brain.handle('Weekdays after 3 PM.');
       const spoken = shapeForSpeech(r.say);
-      check('a spelled email is not pronounced in the read-back', [has(spoken, 'email as you spelled it, at gmail dot com'), has(spoken, 'tvancauwenberge')], [true, false]);
+      check('a spelled email is said aloud in the read-back', [has(spoken, 'email tvancauwenberge at gmail dot com'), has(spoken, 'as you spelled it')], [true, false]);
     }
     check('the last name is untouched', a.brain.getData().lastName, 'Lopez');
     check('Ava moves on without asking again', has(o.say, 'email') || has(o.say, 'spell'), false);
@@ -738,6 +740,107 @@ const f = (k, v) => ({ k, v });
     check('saying the name again does not bring the question back', has(o.say, 'spell your last name') || has(o.say, 'spell that'), false);
     check('the spelled name is kept', b.brain.getData().lastName, 'Wojciechowski');
   }
+
+
+  console.log('\n🧪 Tim\'s staging call of Dec 10 2026, as the transcriber heard it');
+  {
+    // The model reads are the ones logged for the call; the phone and email turns are read by patterns.
+    const { brain } = brainWith([
+      { fields: [f('intent', 'hvac_service')] },
+      { fields: [f('system_type', 'boiler')], flags: ['unclear'] },
+      { fields: [f('symptoms', 'not coming out at all')] },
+      { fields: [f('start_time', 'two days ago')] },
+      { fields: [f('severity', 'completely out')], flags: ['yes'] },
+      { fields: [f('availability', 'Wednesdays after 2 PM')] },
+      { fields: [f('first_name', 'Timothy'), f('last_name', 'Van Cauwenberge')] },
+      { fields: [f('street', '171 Main Street'), f('unit', 'Apt 60'), f('city', 'Madison'), f('state', 'NJ')] },
+      { fields: [f('zip', '07940')] },
+      { fields: [f('availability', 'weekdays after 2 PM')] },
+    ], '+19738852528', { safetyQuestion: false, contactFirst: false });
+    let o = await brain.handle("I... yeah. I'm having some HVAC issues.");
+    check('the first question is not bare', o.say, 'Sure, I can help with that. What type of system is it?');
+    o = await brain.handle("I'm not exactly sure what... I I I think I have I have radiators and stuff, so whatever uses that.");
+    check('unsure, but has radiators: reassured, told it is a boiler, then the symptoms', o.say, 'No problem. With radiators, that means you have a boiler. What symptoms are you noticing?');
+    o = await brain.handle('No. He just coming out at all.');
+    check('no acknowledgement two turns running', o.say, 'When did this start?');
+    o = await brain.handle("I'd say two days ago.");
+    check('a plain one after that', o.say, 'Okay. Is the system completely out, or still running?');
+    o = await brain.handle("Give me the window heat. I would say that it's completely out.");
+    check('and none again', o.say, 'What days and times usually work best for you?');
+    o = await brain.handle('Uh, Wednesdays after two PM.');
+    check('the availability is said back at once, where a mishearing can be caught', o.say, 'Wednesdays after 2 PM, got it. Can I get your first and last name?');
+    o = await brain.handle('The first name is Timothy. the last name is Van Palmer, v a n c a u w e n b e r g e.');
+    check('thanks for the name, then the number that came with the call is offered', o.say, "Thank you. Is the best phone number the one you're calling from, or a different one?");
+    check('the spelled name is on file', brain.getData().lastName, 'Van Cauwenberge');
+    o = await brain.handle("The one I'm calling from.");
+    check('"the one I\'m calling from" saves the caller ID', [brain.getData().phone, o.say], ['973-885-2528', "Okay, I'll use this number. And what's the best email for updates?"]);
+    o = await brain.handle('Uh, that would be ten ten Caldwell, t i m b a n c a u. at Gmail dot com.');
+    check('the spelled email is taken the first time, and the letter that disagrees with the name is asked about', o.say, 'Thank you. One quick check on the email: is that V as in Victor, or B as in boy?');
+    check('as heard, until the caller answers', brain.getData().email, 'timbancau@gmail.com');
+    o = await brain.handle('V as in Victor.');
+    check('the caller\'s letter is written in', [brain.getData().email, o.say], ['timvancau@gmail.com', "Thank you. What's the service address?"]);
+    o = await brain.handle('One seven one Main Street, apartment sixty, Madison, New Jersey.');
+    check('a question that starts with "And" gets no acknowledgement', o.say, 'And the zip code?');
+    o = await brain.handle('Zero seven nine four zero.');
+    const spoken = speech(o.say);
+    check('the read-back says the name and the email aloud', [has(spoken, 'Timothy Van Cauwenberge, phone 9 7 3, 8 8 5, 2 5 2 8, email tim van cau at gmail dot com.'), has(spoken, 'as you spelled it')], [true, false]);
+    o = await brain.handle('The availability should be weekdays after 2 PM, not Wednesdays.');
+    check('a correction at the read-back still works', [brain.getData().availability, o.say], ['weekdays after 2 PM', 'Got it. Availability is weekdays after 2 PM. Is everything else correct?']);
+  }
+  {
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'last night'), f('severity', 'completely out'), f('availability', 'any time')] }], '+19735550100');
+    await brain.handle('My furnace went out last night, no heat at all, completely out. Any time works.');
+    let o = await brain.handle('Dana Reed.');
+    check('the caller ID question', has(o.say, "the one you're calling from, or a different one?"), true);
+    o = await brain.handle('A different one.');
+    check('"a different one" is asked for', [o.say, brain.getData()._phoneLocked], ["Sure. What's the best number to reach you?", false]);
+    o = await brain.handle('973-555-0188.');
+    check('and taken', [brain.getData().phone, has(o.say, 'email')], ['973-555-0188', true]);
+  }
+  {
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'last night'), f('severity', 'completely out'), f('availability', 'any time')] }], '+19735550100');
+    await brain.handle('My furnace went out last night, no heat at all, completely out. Any time works.');
+    await brain.handle('Dana Reed.');
+    let o = await brain.handle('Yeah.');
+    check('a plain "yeah" to the caller ID question is an answer, not a thinking noise', [brain.getData().phone, has(o.say, "I'll use this number")], ['973-555-0100', true]);
+  }
+  {
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'last night'), f('severity', 'completely out'), f('availability', 'any time')] }, { fields: [f('phone', '9735550144')], flags: ['no'] }], '+19735550100');
+    await brain.handle('My furnace went out last night, no heat at all, completely out. Any time works.');
+    await brain.handle('Dana Reed.');
+    let o = await brain.handle("No, it's nine seven three five five five zero one four four.");
+    check('a number said straight away is taken as before', [brain.getData().phone, has(o.say, 'email')], ['973-555-0144', true]);
+  }
+  {
+    const { brain } = brainWith([{ fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'last night'), f('severity', 'completely out'), f('availability', 'any time')] }], null, { safetyQuestion: false, contactFirst: false });
+    await brain.handle('My furnace went out last night, no heat at all, completely out. Any time works.');
+    const o = await brain.handle('Dana Reed.');
+    check('no caller ID: the plain phone question', o.say, "Thank you. What's the best phone number to reach you?");
+  }
+  {
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service')] }, { fields: [f('system_type', 'boiler')] }]);
+    await brain.handle('My heat is acting up.');
+    const o = await brain.handle('We have radiators.');
+    check('radiators said with no doubt: Ava says what she took it to be', [o.say, brain.getData().details.systemType], ['Okay. With radiators, that means you have a boiler. What symptoms are you noticing?', 'boiler']);
+  }
+  {
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service')] }, { fields: [f('system_type', 'boiler')] }]);
+    await brain.handle('My heat is acting up.');
+    const o = await brain.handle("It's a boiler.");
+    check('a system the caller names gets no explanation', o.say, 'What symptoms are you noticing?');
+  }
+  {
+    const { brain } = liveBrain([{ fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat')] }]);
+    const o = await brain.handle('My furnace died, there is no heat in the house.');
+    check('sympathy for a breakdown, once', o.say, 'Sorry to hear that. When did this start?');
+  }
+  check('a sound-alike letter against the spelled name is found', emailLetterDoubt('timbancau@gmail.com', ['Van Cauwenberge', 'Timothy']), { at: 3, heard: 'b', name: 'v', len: 6 });
+  check('an email that already holds the name is not doubted', emailLetterDoubt('tvancauwenberge@gmail.com', ['Van Cauwenberge', 'Tim']), null);
+  check('an email with nothing of the name is not doubted', emailLetterDoubt('coolcat88@gmail.com', ['Van Cauwenberge', 'Tim']), null);
+  check('a short name proves nothing', emailLetterDoubt('danbell@gmail.com', ['Pell', 'Dan']), null);
+  check('the caller\'s letter is read', [pickLetter('v as in victor', 'v', 'b'), pickLetter("it's a b, like boy", 'v', 'b'), pickLetter('the first one', 'v', 'b'), pickLetter('yes', 'v', 'b'), pickLetter('it should be v', 'v', 'b')], ['v', 'b', 'v', null, 'v']);
+  check('an email built from the name is said in pieces', [emailForSpeech('timvancau@gmail.com', ['Timothy', 'Van Cauwenberge']), emailForSpeech('maria.lopez@example.com', ['Maria', 'Lopez']), emailForSpeech('coolcat88@aol.com', ['Maria', 'Lopez'])], ['tim van cau at gmail dot com', 'maria dot lopez at example dot com', 'coolcat88 at aol dot com']);
+  check('the word said before a spelled email is not part of it', spelledEmailIn('Uh, that would be ten ten Caldwell, t i m b a n c a u. at Gmail dot com.'), 'timbancau@gmail.com');
 
   console.log(failures ? `\n❌ ${failures} check(s) failed` : '\n✅ All relay-brain checks passed');
   process.exit(failures ? 1 : 0);
