@@ -271,7 +271,9 @@ function extraAnswer(slot, lower, { yes = false, no = false } = {}) {
   if (slot === 'fuel') return pick(FUEL_WORDS);
   if (slot === 'caller_role') return roleIn(lower);
   if (slot === 'customer_status') {
-    if (/\b(plan|member\w*|contract|agreement)\b/.test(lower) && !/\b(no|not|don'?t|never)\b[^.?!]{0,25}\b(plan|member\w*|contract|agreement)\b/.test(lower)) return 'plan member';
+    // Having a plan, not talking about one ("my wife always said we should have a maintenance plan" is not a member).
+    const hasPlan = /\b((i|we) (do )?(have|got|pay for)|(i'?ve|we'?ve) got|(i'?m|we'?re|i am|we are) (on|in|signed up for|enrolled in|part of|a member)|(i'?m|we'?re) members?)\b[^.?!]{0,30}\b(plan|member\w*|contract|agreement)\b|\b(i'?m|we'?re|i am|we are) (a )?members?\b/.test(lower);
+    if (hasPlan && !/\b(no|not|don'?t|never|should|thinking|want|interested)\b[^.?!]{0,25}\b(plan|member\w*|contract|agreement)\b/.test(lower)) return 'plan member';
     if (/\b(first time|never|new customer|haven'?t|have not|not yet)\b/.test(lower) || (no && !yes) || /^(no|nope|nah)\b/.test(lower.trim())) return 'new';
     if (yes || /^(yes|yeah|yep|yup|i have|we have|i did|we did)\b/.test(lower.trim()) ||/\b(you (guys |all )?(installed|put (it|this|that) in|serviced|came|were here|did)|used you|existing customer|been (a|your) customer|before|years)\b/.test(lower)) return 'existing';
   }
@@ -607,6 +609,11 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     if (contactFirst) contact();
     const knownSystem = d.systemType && d.systemType !== 'unknown' ? d.systemType : '';
     const jobCall = [INTENT_TYPES.HVAC_SERVICE, INTENT_TYPES.HVAC_INSTALLATION, INTENT_TYPES.GENERATOR].includes(data.intent);
+    // Whether RSE knows them already: the first question once the caller has said what they need (Tim, Dec 11 2026),
+    // the way a person at the desk would ask it, before the questions about the equipment.
+    if (extras && (jobCall || data.intent === INTENT_TYPES.MEMBERSHIP)) {
+      want('customer_status', data.intent === INTENT_TYPES.MEMBERSHIP ? EXTRA_Q.customer_status_plan : EXTRA_Q.customer_status, !d.customerStatus);
+    }
     switch (data.intent) {
       case INTENT_TYPES.HVAC_SERVICE:
         want('system_type', DETAILS.hvac_service.system_type, !d.systemType);
@@ -649,10 +656,6 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
         break;
       default:
         want('help_needed', 'What can the team help you with?', !d.helpNeeded && !d.issueDescription);
-    }
-    // Whether RSE knows them already: after the problem, before the contact details.
-    if (extras && (jobCall || data.intent === INTENT_TYPES.MEMBERSHIP)) {
-      want('customer_status', data.intent === INTENT_TYPES.MEMBERSHIP ? EXTRA_Q.customer_status_plan : EXTRA_Q.customer_status, !d.customerStatus);
     }
     if (!contactFirst) { want('availability', AVAILABILITY.ask, !data.availability); contact(); }
     want('street', data.intent === INTENT_TYPES.EXISTING_PROJECT ? "What's the address of the job?" : ADDRESS.ask, !data.address && !message);
