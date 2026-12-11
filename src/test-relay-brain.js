@@ -5,7 +5,7 @@
  *
  *   node src/test-relay-brain.js
  */
-const { createRelayBrain, systemFromDescription, grounding, titleName, spelledEmail, emailForSpeech, emailLetterDoubt, pickLetter } = require('./relay-brain');
+const { firstPerson, brandHelp, fuelHelp, createRelayBrain, systemFromDescription, grounding, titleName, spelledEmail, emailForSpeech, emailLetterDoubt, pickLetter } = require('./relay-brain');
 const { shapeForSpeech: speech } = require('./pipeline/speech-shaping');
 const { spelledEmailIn } = require('./unprompted-spelling');
 const { SAFETY, CLOSE } = require('./scripts/rse-script');
@@ -500,10 +500,11 @@ const f = (k, v) => ({ k, v });
     await brain.handle('Just the one system.');
     await brain.handle('8 Orchard Road, Chatham, 07928.');
     o = await brain.handle('Friday morning.');
-    check('the read-back says the spelled surname aloud', [has(o.say, 'Name: Tim Van Cauwenberge.'), has(o.say, 'as you spelled it')], [true, false]);
+    // Spelled, never pronounced: the voice took on the name's accent for the rest of the read-back (Tim's calls of Nov 18 and Dec 11 2026).
+    check('the read-back spells the surname and never pronounces it', [has(o.say, 'Name: Tim, last name spelled V, A, N, then C, A, U, W, E, N, B, E, R, G, E.'), has(o.say, 'Cauwenberge'), has(o.say, 'as you spelled it')], [true, false, false]);
     o = await brain.handle('The last name is Van Cowenberg.');
     check('the name said aloud again does not replace the spelling', brain.getData().lastName, 'Van Cauwenberge');
-    check('Ava says how she has it spelled', has(o.say, 'last name spelled V, A, N, space, C, A, U'), true);
+    check('Ava says how she has it spelled', [has(o.say, 'last name spelled V, A, N, then C, A, U'), has(o.say, 'Cauwenberge')], [true, false]);
     o = await brain.handle('Actually put it under Smith, my wife’s name.');
     check('a different name is still a correction', brain.getData().lastName, 'Smith');
   }
@@ -785,7 +786,7 @@ const f = (k, v) => ({ k, v });
     check('a question that starts with "And" gets no acknowledgement', o.say, 'And the zip code?');
     o = await brain.handle('Zero seven nine four zero.');
     const spoken = speech(o.say);
-    check('the read-back says the name and the email aloud', [has(spoken, 'Timothy Van Cauwenberge, phone 9 7 3, 8 8 5, 2 5 2 8, email tim van cau at gmail dot com.'), has(spoken, 'as you spelled it')], [true, false]);
+    check('the read-back spells the name and says the email aloud', [has(spoken, 'Timothy, last name spelled V, A, N, then C, A, U, W, E, N, B, E, R, G, E, phone 9 7 3, 8 8 5, 2 5 2 8, email tim van cau at gmail dot com.'), has(spoken, 'Cauwenberge'), has(spoken, 'as you spelled it')], [true, false, false]);
     o = await brain.handle('The availability should be weekdays after 2 PM, not Wednesdays.');
     check('a correction at the read-back still works', [brain.getData().availability, o.say], ['weekdays after 2 PM', 'Got it. Availability is weekdays after 2 PM. Is everything else correct?']);
   }
@@ -977,6 +978,32 @@ const f = (k, v) => ({ k, v });
     o = await brain.handle('Uh huh.');
     check('"Uh huh" to the fuel question stores no fuel, and the question is not pressed', [brain.getData().details.fuelType, has(o.say, 'gas, oil'), has(o.say, 'Do you know the brand')], [null, false, true]);
   }
+
+  console.log("\n🧪 Tim's staging call of Dec 11 2026 (call 2834): questions back are answered, Ava says \"I\"");
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('system_type', 'boiler'), f('symptoms', 'no heat'), f('start_time', 'Tuesday morning'), f('customer_status', 'new')] },
+      { fields: [f('note', 'caller asked what boilers typically run on')], reply: '' },
+      { fields: [], flags: ['declined'] },
+      { fields: [], reply: "I'm sorry. Ava can't give brand examples. But if you know the name on your boiler, just tell me." },
+      { fields: [f('system_age', 'about six years')] },
+    ]);
+    let o = await brain.handle("I've never used you before. My boiler has had no heat since Tuesday morning.");
+    check('a boiler is asked what it burns', o.say.endsWith('Is it gas, oil, or propane?'), true);
+    o = await brain.handle("Are boilers usually one type? Because I'm not too sure.");
+    check('"Are boilers usually one type?" is answered, then asked once more', [has(o.say, 'Most boilers around here run on natural gas or oil'), o.say.endsWith('Is it gas, oil, or propane?')], [true, true]);
+    o = await brain.handle("I really don't know.");
+    check('still not sure: on to the brand, not the same question', [has(o.say, 'gas, oil'), has(o.say, 'Do you know the brand')], [false, true]);
+    o = await brain.handle('Can you give me some popular brand examples?');
+    check('asked for brand examples, Ava gives them', [has(o.say, 'Some common ones are Weil-McLain, Burnham and Peerless.'), has(o.say, 'Ava'), o.say.endsWith('Do you know the brand, and roughly how old it is?')], [true, false, true]);
+    o = await brain.handle("I don't know the brand, but it's probably about six years old.");
+    check('then availability', [has(o.say, 'days and times'), brain.getData().details.systemAge], [true, 'about six years']);
+  }
+  check('Ava never names herself in a reply', [
+    firstPerson("I'm sorry. Ava can't give brand examples."), firstPerson("Ava doesn't have that information, but the team can confirm it."),
+    firstPerson('Sorry, Ava only takes details for the office.'), firstPerson("That's something Ava cannot do."), firstPerson("I'm Ava, an AI assistant for RSE Energy."),
+  ], ["I'm sorry. I can't give brand examples.", "I don't have that information, but the team can confirm it.", 'Sorry, I only take details for the office.', "That's something I cannot do.", "I'm Ava, an AI assistant for RSE Energy."]);
+  check('brand examples fit the equipment', [has(brandHelp('generator'), 'Generac'), has(brandHelp('mini split'), 'Mitsubishi'), has(brandHelp('furnace'), 'Carrier'), has(fuelHelp('furnace'), 'Most furnaces')], [true, true, true, true]);
 
   console.log(failures ? `\n❌ ${failures} check(s) failed` : '\n✅ All relay-brain checks passed');
   process.exit(failures ? 1 : 0);

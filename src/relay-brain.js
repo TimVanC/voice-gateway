@@ -133,6 +133,8 @@ Rules for replies:
 - Office hours are public: Monday to Friday 9 AM to 5 PM, Saturday 9 AM to 12 PM, closed Sunday. When asked about hours, opening or closing times, or whether the office is open on a given day, answer from these hours.
 - Location, service area, warranty, brands, financing, eligibility for the Energy Efficiency Program: Ava does not have that information. Say so plainly and that the team can confirm it. Never say yes to "do you service my town".
 - Asked whether she is a real person: "I'm an AI assistant for RSE Energy, and I'll get your details to the team."
+- The reply is Ava speaking, in the first person: "I can't", "I don't have that", never "Ava can't" or "Ava doesn't". She never names herself in a reply.
+- Ava knows the common equipment and says so when asked. Popular brands: furnaces, central air and heat pumps: Carrier, Trane, Lennox, Rheem, Goodman, American Standard, Bryant, York. Boilers: Weil-McLain, Burnham, Peerless, Utica, Navien. Mini splits: Mitsubishi, Daikin, Fujitsu, LG. Generators: Generac, Kohler, Cummins. The brand name is usually on the front of the unit. Fuel: furnaces and boilers run on natural gas, oil or propane (a gas bill means gas, a tank that gets oil deliveries means oil); heat pumps, central air and mini splits are electric; home generators run on natural gas or propane. She gives these facts in a sentence; she never says which brand is best, never diagnoses a problem and never suggests a repair.
 - RSE does heating, cooling, generators, the Energy Efficiency Program and maintenance plans. It does not do solar, plumbing, water heaters or electrical work. For those, say so kindly ("Sorry, we don't handle water heaters, you'd want a plumber for that.") and do not offer a follow-up.
 - A frustrated or angry caller gets one short, sincere acknowledgement ("I'm sorry about that, I'll make sure the team sees it."), never an argument.
 - Small talk ("how are you?") gets one brief friendly line.
@@ -257,6 +259,32 @@ const EXTRA_Q = {
   customer_status_plan: 'Have you used RSE before?',
   caller_role: 'And are you the owner there, a tenant, or a property manager?',
 };
+// Asked for examples, Ava gives them (Tim's call of Dec 11 2026: "Ava can't give brand examples" was the wrong answer twice over).
+const BRAND_EXAMPLES = [
+  [/generator/, 'Generac, Kohler and Cummins'],
+  [/boiler/, 'Weil-McLain, Burnham and Peerless'],
+  [/mini[- ]?split/, 'Mitsubishi, Daikin and Fujitsu'],
+  [/./, 'Carrier, Trane, Lennox and Rheem'],
+];
+function brandHelp(system) {
+  const sys = String(system || '').toLowerCase();
+  const names = BRAND_EXAMPLES.find(([re]) => re.test(sys || 'x'))[1];
+  return `Some common ones are ${names}. The name is usually on the front of the unit.`;
+}
+function fuelHelp(system) {
+  const sys = /boiler/.test(String(system || '')) ? 'boilers' : /furnace/.test(String(system || '')) ? 'furnaces' : 'heating systems';
+  return `Most ${sys} around here run on natural gas or oil, and a few on propane. If you get oil deliveries it's oil, and if you have a gas bill it's most likely gas.`;
+}
+/** Ava speaks as "I": a reply that names her ("Ava can't give brand examples") is put in the first person. */
+function firstPerson(reply) {
+  const verbs = { is: "I'm", "isn't": "I'm not", 'is not': "I'm not", has: 'I have', "hasn't": "I haven't", does: 'I do', "doesn't": "I don't", 'does not': "I don't", was: 'I was', "wasn't": "I wasn't" };
+  return String(reply || '')
+    .replace(/\bAva (is not|does not|isn't|doesn't|hasn't|wasn't|is|has|does|was)\b/gi, (_, v) => verbs[v.toLowerCase()])
+    .replace(/\bAva'?s\b(?= (not|unable|only|just|here|an?|the)\b)/gi, "I'm")
+    .replace(/\b(this is|i'?m|i am|my name is|it'?s) Ava\b/gi, (m) => m)
+    .replace(/(^|\s)Ava (?=(can|can't|cannot|could|couldn't|will|won't|would|wouldn't|only|just|still|needs?|takes?|gets?|knows?|helps?)\b)/gi, (_, lead) => `${lead}I `)
+    .replace(/\bI (only |just |still )?(needs|takes|gets|knows|helps)\b/g, (_, adv, v) => `I ${adv || ''}${v.slice(0, -1)}`);
+}
 const FUEL_WORDS = [['propane', /\b(propane|lp gas|l\.?p\.?)\b/i], ['oil', /\boil\b/i], ['electric', /\b(electric|electricity)\b/i], ['gas', /\b(gas|natural gas)\b/i]];
 const ROLE_WORDS = [['property manager', /\b((property|building|facilit\w*|office|maintenance) manag\w*|manage (the|this|that) (property|building|place)|super(intendent)?)\b/i], ['landlord', /\b(i'?m the landlord|my rental|rental property|i rent it out|my tenants?)\b/i], ['tenant', /\b(tenant|renter|renting|i rent|we rent|my landlord|our landlord)\b/i], ['owner', /\b(owner|homeowner|i own|we own|my (own )?(house|home)|it'?s mine|ours)\b/i]];
 /** The role the caller claims; "I'm not the owner, my mother is" claims none (it goes to the office as a note). */
@@ -1114,6 +1142,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       : /\bsaturdays?\b/.test(lower) ? "Yes, we're open Saturday from 9 to noon."
         : /\bweekends?\b/.test(lower) ? "We're open Saturday from 9 to noon, and closed Sunday." : OFFICE_HOURS_LINE;
     if (!r) return '';
+    r = firstPerson(r);
     if (!(asked || priced || hours || UPSET.test(lower) || SMALL_TALK.test(lower) || flags.has('asks_if_human'))) return '';
     if (/\b(technician|tech|appointment|schedule[ds]?|booked)\b/i.test(r)) return '';
     let sentences = r.split(/(?<=[.!?])\s+/).filter((s) => s && !/\?\s*$/.test(s));
@@ -1236,6 +1265,16 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       default: return d.helpNeeded || d.issueDescription || null;
     }
   }
+  /**
+   * The name as Ava says it. A last name that is not an everyday one is spelled, never pronounced: the voice took
+   * on the accent of 'Van Cauwenberge' and read the rest of the call in it (Nov 18 and Dec 11 2026, Tim: "that
+   * can't happen ever"). Letters are plain English whatever the name.
+   */
+  function nameForSpeech() {
+    if (!data.lastName || !needsSpelling(data.lastName)) return [data.firstName, data.lastName].filter(Boolean).join(' ');
+    const letters = lettersLine(data.lastName).replace(/, space, /g, ', then ');
+    return `${data.firstName ? `${data.firstName}, ` : ''}last name spelled ${letters}`;
+  }
   /** The read-back, in the labelled form src/pipeline/speech-shaping.js turns into speech. */
   function recapText(intro) {
     const parts = [intro || CONFIRMATION.intro];
@@ -1243,7 +1282,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     // nothing about what was saved). They were left unsaid from Nov 18 2026 because the voice slid into a Dutch accent
     // on 'Van Cauwenberge' and kept it for the rest of the read-back: listen for that on the next real call.
     const name = [data.firstName, data.lastName].filter(Boolean).join(' ');
-    if (name) parts.push(`Name: ${name}.`);
+    if (name) parts.push(`Name: ${nameForSpeech()}.`);
     if (phoneGiven && data.phone) parts.push(`Phone: ${data.phone}${data.phoneExt ? `, extension ${data.phoneExt}` : ''}.`);
     if (data.email) parts.push(`Email: ${emailForSpeech(data.email, [data.firstName, data.lastName])}.`);
     if (data.address) parts.push(`Address: ${addressLine()}.`);
@@ -1259,7 +1298,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   function readBack(labels, { spell = false } = {}) {
     const out = [];
     for (const label of labels) {
-      if (label === 'name') out.push(`The name is ${[data.firstName, data.lastName].filter(Boolean).join(' ')}${spell && data.lastName && needsSpelling(data.lastName) ? `, last name spelled ${lettersLine(data.lastName)}` : ''}.`);
+      if (label === 'name') out.push(`The name is ${nameForSpeech()}.`);
       else if (label === 'phone' && data.phone) out.push(`The phone is ${data.phone}${data.phoneExt ? `, extension ${data.phoneExt}` : ''}.`);
       else if (label === 'email' && data.email) out.push(`The email is ${spell ? spelledEmail(data.email) : spokenEmail(data.email)}.`);
       else if (label === 'address' && data.address) out.push(`The address is ${addressLine()}.`);
@@ -1515,6 +1554,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     // up when the caller plainly refuses, and never on words spoken over Ava's question.
     if (has('declined') && (overlap || ((lastSlot === 'name' || lastSlot === 'last_name' || lastSlot === 'phone') && !/\b(rather not|prefer not|don'?t want|do not want|not (going to|gonna|giving)|won'?t (give|tell|say)|none of your|no thanks|skip)\b/i.test(lower)))) flags.delete('declined');
     const before = plan()[0];
+    let extraHelp = '';
     let { changed, same } = apply(turn.fields, t, pendingKey, [].concat(turn.spelled || turn.nameParsed ? ['last_name', 'first_name'] : [], turn.emailSpelled || turn.emailParsed ? ['email'] : []));
     // The last name was spelled (when asked, or in the same breath as the name): it is not asked about again.
     let spelledNow = false;
@@ -1545,8 +1585,14 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       // "I'm not the owner, my mother is": none of the three, so the office gets the caller's own words.
       if (key === 'caller_role' && !d.callerRole && !has('declined') && !has('unclear') && lettersOnly(lower).split(/\s+/).length >= 3 && !ASKS_SOMETHING.test(t.trim())) notes.push(`asked owner or tenant, the caller said: "${t.slice(0, 100)}"`);
       // A question back ("why do you ask?") is answered and the question asked once more; anything else is an answer.
-      const askedBack = ASKS_SOMETHING.test(t.trim()) && !changed.length && (attempts[key] || 0) < 1;
-      if (askedBack) attempts[key] = 1; else declined.add(key);
+      // (A note the model filed about the question is not an answer: "Are boilers usually one type?" was passed over, Tim's call of Dec 11 2026.)
+      const askedBack = (ASKS_SOMETHING.test(t.trim()) || t.split(/[.!?]\s+/).some((x) => ASKS_SOMETHING.test(x.trim()))) && !changed.some((x) => x !== 'note') && (attempts[key] || 0) < 1;
+      if (askedBack) {
+        attempts[key] = 1;
+        const sysName = data.intent === INTENT_TYPES.GENERATOR ? 'generator' : d.systemType;
+        if (key === 'fuel') extraHelp = fuelHelp(d.systemType);
+        else if ((key === 'equipment' || key === 'generator_details') && /\b(brands?|examples?|like what|such as|popular|common|options|what (are|kinds?|sorts?|types?)|which ones|makes?|names?)\b/.test(lower)) extraHelp = brandHelp(sysName);
+      } else declined.add(key);
     }
     assist(lower, extractFailures > 0);
     // Billing, a job inquiry, a vendor: no call type fits, so Ava takes a message (name, number, what it is about).
@@ -1571,6 +1617,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     if (has('no_email')) declined.add('email');
     if (data.intent && IN_SCOPE.has(data.intent)) outOfScopeSaid = false;
     let reply = gateReply(turn.reply, t, flags);
+    if (extraHelp) reply = extraHelp;
     // "The address is 3 Bay Avenue. Is that correct?" needs no answer of its own: the read-back is the answer.
     // The model's attempt was "I don't have a way to confirm that from here..." (phone test calls 2814, 2815).
     if (reply && stage === 'intake' && changed.length && /\b(is that|does that|that'?s|did you get that)\s*(all\s+)?(correct|right|match\w*( what you have)?|sound (right|good)|look (right|good))?[^.?!]{0,25}\?\s*$/i.test(t.trim()) && !ASKS_SOMETHING.test(t.trim().replace(/[^.?!]*\?\s*$/, ''))) reply = '';
@@ -1981,4 +2028,4 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   };
 }
 
-module.exports = { createRelayBrain, systemFromDescription, emailForSpeech, emailLetterDoubt, pickLetter, BRAIN_PROMPT, TURN_SCHEMA, FIELD_KEYS, FLAGS, normalizePhone, normalizeEmail, spokenEmail, spelledEmail, grounding, titleName };
+module.exports = { firstPerson, brandHelp, fuelHelp, createRelayBrain, systemFromDescription, emailForSpeech, emailLetterDoubt, pickLetter, BRAIN_PROMPT, TURN_SCHEMA, FIELD_KEYS, FLAGS, normalizePhone, normalizeEmail, spokenEmail, spelledEmail, grounding, titleName };
