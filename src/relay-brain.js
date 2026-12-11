@@ -246,11 +246,13 @@ const SLOT_FIELDS = {
   system_type: ['system_type', 'system_age'], symptoms: ['symptoms', 'severity', 'start_time'], start_time: ['start_time'], severity: ['severity'],
   generator_type: ['generator_type'], generator_issue: ['generator_issue'], property_type: ['property_type'], brand: ['brand'],
   project_type: ['project_type'], coverage_type: ['coverage_type'], system_count: ['system_count'], rse_contact: ['rse_contact'], help_needed: ['help_needed'],
-  fuel: ['fuel_type'], equipment: ['brand', 'system_age'], generator_details: ['brand', 'generator_size', 'fuel_type'], customer_status: ['customer_status'], caller_role: ['caller_role'],
+  fuel: ['fuel_type'], equipment: ['brand', 'system_age'], generator_details: ['brand', 'generator_size', 'fuel_type'], customer_status: ['customer_status'], caller_role: ['caller_role'], brand_check: ['brand', 'system_age', 'generator_size'],
 };
 // Good-to-know questions (Tim, Dec 11 2026): asked once, and whatever the caller says the call moves on.
 // "No idea" is a fine answer, and nobody is asked twice for the brand of their boiler.
-const ASK_ONCE = new Set(['fuel', 'equipment', 'generator_details', 'customer_status', 'caller_role']);
+const ASK_ONCE = new Set(['fuel', 'equipment', 'generator_details', 'customer_status', 'caller_role', 'brand_check']);
+// The caller asks for brand examples, or wonders aloud what the brand could be.
+const WANTS_BRANDS = /\b(examples?|like what|such as|popular|common|options|which ones|give me (some|a few|any)|name (some|a few|any)|what (are|kinds?|sorts?|types?|brands?|makes?)|(what|which) (the |it |that )?(brand |make )?(could|might|would) (it )?be|brands? (are there|do you|would|could|might))\b/i;
 const EXTRA_Q = {
   fuel: 'Is it gas, oil, or propane?',
   equipment: 'Do you know the brand, and roughly how old it is?',
@@ -258,6 +260,7 @@ const EXTRA_Q = {
   customer_status: 'Have you used RSE before, or do you have a maintenance plan with us?',
   customer_status_plan: 'Have you used RSE before?',
   caller_role: 'And are you the owner there, a tenant, or a property manager?',
+  brand_check: 'Does one of those sound right?',
 };
 // Asked for examples, Ava gives them (Tim's call of Dec 11 2026: "Ava can't give brand examples" was the wrong answer twice over).
 const BRAND_EXAMPLES = [
@@ -578,6 +581,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   let firstNameSpelled = false; // the first name was written the way the caller spelled it in the email
   let spellFixTurn = -1; // the caller turn at which the spelling was read back (the next turn may correct it)
   let outOfScopeTurns = 0;
+  let brandExamplesGiven = false; // Ava listed common brands and is waiting to hear whether one of them is it
   let systemHelpAsked = false; // the caller did not know the system type and was asked one helping question
   let systemHelpRepeated = false; // ... and it was said again because the caller asked a question or talked over it
   let otherNumberWanted = false; // offered the number they are calling from, the caller wants a different one
@@ -654,6 +658,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
         if (extras) {
           want('fuel', EXTRA_Q.fuel, !d.fuelType && /\b(furnace|boiler|heating system|heater)\b/.test(knownSystem) && !/water heater/.test(knownSystem));
           want('equipment', EXTRA_Q.equipment, !d.brandPreference && !d.systemAge && Boolean(knownSystem) && !/thermostat/.test(knownSystem));
+          want('brand_check', d.systemAge ? EXTRA_Q.brand_check : `${EXTRA_Q.brand_check} And roughly how old is it?`, brandExamplesGiven && !d.brandPreference);
         }
         break;
       case INTENT_TYPES.HVAC_INSTALLATION:
@@ -669,6 +674,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
         } else if (d.generatorType === 'existing') {
           want('generator_issue', DETAILS.generator.existing_issue, !d.generatorIssue);
           if (extras) want('generator_details', EXTRA_Q.generator_details, !d.brandPreference && !d.generatorSize);
+          if (extras) want('brand_check', EXTRA_Q.brand_check, brandExamplesGiven && !d.brandPreference);
         }
         break;
       case INTENT_TYPES.MEMBERSHIP:
@@ -769,7 +775,10 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       }
       // The fuel, the caller's role and whether they are a customer must be in the caller's words even when asked for:
       // the model wrote "gas" for a caller who answered "Uh huh" (simulated caller, Dec 11 2026).
-      if ((!solicited.includes(k) || ['fuel_type', 'caller_role', 'customer_status'].includes(k)) && !isGrounded(k, v, g)) { log(`🧹 Not in the caller's words, dropped: ${k}=${v}`); continue; }
+      // ("Propane." came through the transcriber as another word and was thrown away, call 2837: an answer of real words to the
+      // fuel question is trusted to the model; only a listening noise is not.)
+      const fuelAnswer = k === 'fuel_type' && pendingKey === 'fuel' && !/^\s*((uh+[- ]?huh|mm+[- ]?hm+|yeah|yes|yep|yup|ok(ay)?|sure|right|no|nope)[\s.,!]*)+$/i.test(String(transcript));
+      if ((!solicited.includes(k) || ['fuel_type', 'caller_role', 'customer_status'].includes(k)) && !fuelAnswer && !isGrounded(k, v, g)) { log(`🧹 Not in the caller's words, dropped: ${k}=${v}`); continue; }
       switch (k) {
         case 'intent': {
           let intent = v.toLowerCase().replace(/[\s-]+/g, '_');
@@ -1586,12 +1595,17 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       if (key === 'caller_role' && !d.callerRole && !has('declined') && !has('unclear') && lettersOnly(lower).split(/\s+/).length >= 3 && !ASKS_SOMETHING.test(t.trim())) notes.push(`asked owner or tenant, the caller said: "${t.slice(0, 100)}"`);
       // A question back ("why do you ask?") is answered and the question asked once more; anything else is an answer.
       // (A note the model filed about the question is not an answer: "Are boilers usually one type?" was passed over, Tim's call of Dec 11 2026.)
-      const askedBack = (ASKS_SOMETHING.test(t.trim()) || t.split(/[.!?]\s+/).some((x) => ASKS_SOMETHING.test(x.trim()))) && !changed.some((x) => x !== 'note') && (attempts[key] || 0) < 1;
+      // "I'm not too sure what the brand could be, but it's six years old" (Tim's call 2836): the age is kept and the
+      // examples are still given, followed by one short question.
+      if ((key === 'equipment' || key === 'generator_details') && !d.brandPreference && !brandExamplesGiven && WANTS_BRANDS.test(lower)) {
+        brandExamplesGiven = true;
+        extraHelp = brandHelp(data.intent === INTENT_TYPES.GENERATOR ? 'generator' : d.systemType);
+        declined.add(key);
+      }
+      const askedBack = !brandExamplesGiven && (ASKS_SOMETHING.test(t.trim()) || t.split(/[.!?]\s+/).some((x) => ASKS_SOMETHING.test(x.trim()))) && !changed.some((x) => x !== 'note') && (attempts[key] || 0) < 1;
       if (askedBack) {
         attempts[key] = 1;
-        const sysName = data.intent === INTENT_TYPES.GENERATOR ? 'generator' : d.systemType;
         if (key === 'fuel') extraHelp = fuelHelp(d.systemType);
-        else if ((key === 'equipment' || key === 'generator_details') && /\b(brands?|examples?|like what|such as|popular|common|options|what (are|kinds?|sorts?|types?)|which ones|makes?|names?)\b/.test(lower)) extraHelp = brandHelp(sysName);
       } else declined.add(key);
     }
     assist(lower, extractFailures > 0);
@@ -1685,7 +1699,9 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       // An answer nobody could make sense of ("Reng", production call 2793) gets the helping question too, not the same question.
       const unsure = has('declined') || d.systemType === 'unknown' || SYSTEM_UNSURE.test(lower) || (has('unclear') && !modelType && !has('asks_repeat'));
       if (!namedByCaller && (unsure || systemHelpAsked)) {
-        const guess = systemFromDescription(lower, [d.symptoms, d.issueDescription].filter(Boolean).join(" "));
+        // The transcriber wrote "base sports" for baseboards and the model put it right (Tim's call 2836, Dec 11 2026):
+        // what the model wrote is read as a description too, so "baseboard" still means a boiler.
+        const guess = systemFromDescription(lower, [d.symptoms, d.issueDescription].filter(Boolean).join(" ")) || (modelType ? systemFromDescription(modelType, [d.symptoms, d.issueDescription].filter(Boolean).join(' ')) : null);
         if (!guess && !systemHelpAsked) {
           systemHelpAsked = true;
           d.systemType = null; d.systemTypeUncertain = false;
@@ -1723,8 +1739,10 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
         intakeLog('field_parse', { field: 'system_type', source: guess ? 'described' : modelType ? 'model' : 'unknown', value: d.systemType });
       } else if (!namedByCaller) {
         // "I have radiators." said with no doubt: the system is still a reading of a description, so Ava says what she took it to be.
-        const guess = systemFromDescription(lower, [d.symptoms, d.issueDescription].filter(Boolean).join(' '));
-        if (guess && (!modelType || guess.type === modelType)) {
+        const ctx = [d.symptoms, d.issueDescription].filter(Boolean).join(' ');
+        const fromModel = modelType ? systemFromDescription(modelType, ctx) : null;
+        const guess = systemFromDescription(lower, ctx) || fromModel;
+        if (guess && (!modelType || guess.type === modelType || fromModel)) {
           d.systemType = guess.type;
           d.systemTypeUncertain = true;
           systemNote = `Okay. ${guess.line}`;

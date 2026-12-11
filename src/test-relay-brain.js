@@ -995,9 +995,47 @@ const f = (k, v) => ({ k, v });
     o = await brain.handle("I really don't know.");
     check('still not sure: on to the brand, not the same question', [has(o.say, 'gas, oil'), has(o.say, 'Do you know the brand')], [false, true]);
     o = await brain.handle('Can you give me some popular brand examples?');
-    check('asked for brand examples, Ava gives them', [has(o.say, 'Some common ones are Weil-McLain, Burnham and Peerless.'), has(o.say, 'Ava'), o.say.endsWith('Do you know the brand, and roughly how old it is?')], [true, false, true]);
+    check('asked for brand examples, Ava gives them', [has(o.say, 'Some common ones are Weil-McLain, Burnham and Peerless.'), has(o.say, 'Ava'), o.say.endsWith('Does one of those sound right? And roughly how old is it?')], [true, false, true]);
     o = await brain.handle("I don't know the brand, but it's probably about six years old.");
     check('then availability', [has(o.say, 'days and times'), brain.getData().details.systemAge], [true, 'about six years']);
+  }
+  console.log('\n🧪 Staging calls 2836 and 2837 (Dec 11 2026): baseboards misheard, brand examples with the age given, "Propane" misheard');
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('symptoms', 'no heat'), f('severity', "it's bad")] },
+      { fields: [f('customer_status', 'new')], flags: ['no'] },
+      { fields: [], flags: ['declined'] },
+      { fields: [f('system_type', 'baseboard')], flags: ['yes'] },
+      { fields: [f('start_time', 'about two days ago')] },
+      { fields: [f('fuel_type', 'propane')] },
+      { fields: [f('system_age', '6 years')], flags: ['declined'] },
+      { fields: [], flags: ['no'] },
+    ]);
+    let o = await brain.handle("Oh, yeah. I'm having some issues. I got no heat right now. It's bad.");
+    o = await brain.handle('No.');
+    o = await brain.handle("I'm not too sure.");
+    check('not sure of the system: the helping question', has(o.say, 'radiators or baseboards'), true);
+    o = await brain.handle('Uh, Yeah. I got base sports.');
+    check('"baseboards" misheard as "base sports": still a boiler, and Ava says so', [brain.getData().details.systemType, has(o.say, 'that means you have a boiler')], ['boiler', true]);
+    o = await brain.handle("I'd say about two days ago.");
+    check('a boiler is asked what it burns', o.say.endsWith('Is it gas, oil, or propane?'), true);
+    o = await brain.handle('Pro pain.');
+    check('"Propane" misheard: the answer is kept', [brain.getData().details.fuelType, has(o.say, 'Do you know the brand')], ['propane', true]);
+    o = await brain.handle("I'm not too sure what the brand could be, but it was six years old.");
+    check('wondering what the brand could be gets the examples, and the age is kept', [has(o.say, 'Some common ones are Weil-McLain, Burnham and Peerless.'), o.say.endsWith('Does one of those sound right?'), brain.getData().details.systemAge], [true, true, '6 years']);
+    o = await brain.handle('No, none of those.');
+    check('asked once: then availability', has(o.say, 'days and times'), true);
+  }
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'this morning'), f('severity', 'completely out'), f('customer_status', 'new')] },
+      { fields: [f('fuel_type', 'gas')] },
+      { fields: [], flags: ['declined'] },
+    ]);
+    let o = await brain.handle('First time calling. My furnace went completely out this morning, there is no heat.');
+    o = await brain.handle('Gas.');
+    o = await brain.handle("I don't know the brand or how old it is.");
+    check('a plain "I don\'t know" is not pressed with examples', [has(o.say, 'common ones'), has(o.say, 'days and times')], [false, true]);
   }
   check('Ava never names herself in a reply', [
     firstPerson("I'm sorry. Ava can't give brand examples."), firstPerson("Ava doesn't have that information, but the team can confirm it."),
