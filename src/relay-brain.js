@@ -250,6 +250,10 @@ const SLOT_FIELDS = {
 };
 // Good-to-know questions (Tim, Dec 11 2026): asked once, and whatever the caller says the call moves on.
 // "No idea" is a fine answer, and nobody is asked twice for the brand of their boiler.
+// Nothing is looked up yet, so the answer to the customer question is only noted for the office, and Ava says so.
+const CUSTOMER_NOTED = 'Okay, noted for when a team member gets back to you.';
+const CUSTOMER_UNSURE = 'No problem. A team member can confirm that when they get back to you.';
+const NOT_SURE = /\b(not (too |so |really |quite |a hundred percent |100% )?(sure|certain)|unsure|(don'?t|do not|can'?t|cannot) (know|remember|recall)|no idea|no clue|maybe|might have|may have|i think so|i believe so|possibly|probably)\b/i;
 const ASK_ONCE = new Set(['fuel', 'equipment', 'generator_details', 'customer_status', 'caller_role', 'brand_check']);
 // The caller asks for brand examples, or wonders aloud what the brand could be.
 const WANTS_BRANDS = /\b(examples?|like what|such as|popular|common|options|which ones|give me (some|a few|any)|name (some|a few|any)|what (are|kinds?|sorts?|types?|brands?|makes?)|(what|which) (the |it |that )?(brand |make )?(could|might|would) (it )?be|brands? (are there|do you|would|could|might))\b/i;
@@ -1590,6 +1594,12 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       if (read && key === 'fuel' && !d.fuelType) { d.fuelType = read; changed.push('system'); }
       // "Yes, we've used you before, and we have the plan": the plan is the stronger answer.
       if (read && key === 'customer_status' && (!d.customerStatus || (read === 'plan member' && d.customerStatus !== read))) { d.customerStatus = read; changed.push('customer'); }
+      if (key === 'customer_status') {
+        // "I'm not sure" (Tim's call of Dec 11 2026) was passed over in silence: it is written down as unsure and Ava says the team will confirm.
+        if (!d.customerStatus && NOT_SURE.test(lower)) { d.customerStatus = 'unsure'; changed.push('customer'); }
+        if (d.customerStatus === 'unsure') extraHelp = CUSTOMER_UNSURE;
+        else if (d.customerStatus === 'existing' || d.customerStatus === 'plan member') extraHelp = CUSTOMER_NOTED;
+      }
       if (read && key === 'caller_role' && !d.callerRole) { d.callerRole = read; changed.push('customer'); }
       // "I'm not the owner, my mother is": none of the three, so the office gets the caller's own words.
       if (key === 'caller_role' && !d.callerRole && !has('declined') && !has('unclear') && lettersOnly(lower).split(/\s+/).length >= 3 && !ASKS_SOMETHING.test(t.trim())) notes.push(`asked owner or tenant, the caller said: "${t.slice(0, 100)}"`);
@@ -2004,7 +2014,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     const equip = [d.fuelType ? `fuel ${d.fuelType}` : null, d.generatorSize ? `size ${d.generatorSize}` : null,
       d.brandPreference && (data.intent === INTENT_TYPES.HVAC_SERVICE) ? `brand ${d.brandPreference}` : null].filter(Boolean);
     if (equip.length) extra.push(`${cap(equip.join(', '))}.`);
-    const who = [d.customerStatus === 'plan member' ? 'on a maintenance plan (to confirm)' : d.customerStatus === 'existing' ? 'existing customer' : d.customerStatus === 'new' ? 'new customer' : null, d.callerRole].filter(Boolean);
+    const who = [d.customerStatus === 'plan member' ? 'on a maintenance plan (to confirm)' : d.customerStatus === 'existing' ? 'existing customer (to confirm)' : d.customerStatus === 'new' ? 'new customer' : d.customerStatus === 'unsure' ? 'not sure whether they have used RSE before (to confirm)' : null, d.callerRole].filter(Boolean);
     if (who.length) extra.push(`Caller: ${who.join(', ')}.`);
     if (data.company) extra.push(`Business: ${data.company}.`);
     if (data.phoneExt) extra.push(`Phone extension ${data.phoneExt}.`);

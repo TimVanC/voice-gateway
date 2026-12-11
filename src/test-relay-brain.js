@@ -878,7 +878,7 @@ const f = (k, v) => ({ k, v });
     check('then the read-back, which does not repeat the extra answers', [o.recap, has(o.say, 'oil'), has(o.say, 'tenant')], [true, false, false]);
     const d = brain.getData();
     check('stored for the office', [d.details.fuelType, d.details.brandPreference, d.details.systemAge, d.details.customerStatus, d.details.callerRole], ['oil', 'Weil-McLain', 'about 15 years', 'existing', 'tenant']);
-    check('and in the office summary', [has(d.situationSummary, 'Fuel oil, brand Weil-McLain.'), has(d.situationSummary, 'Caller: existing customer, tenant.')], [true, true]);
+    check('and in the office summary', [has(d.situationSummary, 'Fuel oil, brand Weil-McLain.'), has(d.situationSummary, 'Caller: existing customer (to confirm), tenant.')], [true, true]);
   }
   {
     const { brain } = extrasBrain([
@@ -1036,6 +1036,18 @@ const f = (k, v) => ({ k, v });
     o = await brain.handle('Gas.');
     o = await brain.handle("I don't know the brand or how old it is.");
     check('a plain "I don\'t know" is not pressed with examples', [has(o.say, 'common ones'), has(o.say, 'days and times')], [false, true]);
+  }
+  console.log('\n🧪 The customer question: the answer is acknowledged, since nothing is looked up yet');
+  for (const [said, read, status, line] of [
+    ["I'm not sure.", { fields: [], flags: ['declined'] }, 'unsure', 'A team member can confirm that when they get back to you.'],
+    ['Yes, you guys installed it.', { fields: [f('customer_status', 'existing')], flags: ['yes'] }, 'existing', 'Okay, noted for when a team member gets back to you.'],
+    ['Yeah, I have the maintenance plan.', { fields: [f('customer_status', 'plan member')], flags: ['yes'] }, 'plan member', 'Okay, noted for when a team member gets back to you.'],
+    ['No.', { fields: [f('customer_status', 'new')], flags: ['no'] }, 'new', ''],
+  ]) {
+    const { brain } = extrasBrain([{ fields: [f('intent', 'hvac_service'), f('symptoms', 'no heat')] }, read]);
+    let o = await brain.handle('My heat is not working.');
+    o = await brain.handle(said);
+    check(`"${said}"`, [brain.getData().details.customerStatus, line ? has(o.say, line) : !has(o.say, 'team member'), o.say.endsWith('What type of system is it?')], [status, true, true]);
   }
   check('Ava never names herself in a reply', [
     firstPerson("I'm sorry. Ava can't give brand examples."), firstPerson("Ava doesn't have that information, but the team can confirm it."),
