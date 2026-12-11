@@ -58,7 +58,7 @@ const f = (k, v) => ({ k, v });
     check('then the name', has(o.say, 'first and last name'), true);
     o = await brain.handle('Maria Lopez.');
     check('then the phone', has(o.say, 'phone number'), true);
-    o = await brain.handle("It's 973-555-0142.");
+    o = await brain.handle("It's 973-555-0100.");
     check('then the email', has(o.say, 'email'), true);
     o = await brain.handle('maria at example dot com');
     check('then the address', has(o.say, 'service address'), true);
@@ -244,7 +244,7 @@ const f = (k, v) => ({ k, v });
     check('a denial that repeats the words is all clear', has(o.say, 'first and last name'), true);
     o = await brain.handle('Maria Lopez.');
     check('then the phone', has(o.say, 'phone number'), true);
-    o = await brain.handle("It's 973-555-0142.");
+    o = await brain.handle("It's 973-555-0100.");
     check('a plain name and ten digits need no model call (1 read so far)', used(), 1);
     check('then the email', has(o.say, 'email'), true);
     o = await brain.handle('maria at example dot com');
@@ -252,14 +252,14 @@ const f = (k, v) => ({ k, v });
     o = await brain.handle('14 Elm Street, Montclair, New Jersey 07042.');
     check('then availability', has(o.say, 'days and times'), true);
     o = await brain.handle('Weekday mornings.');
-    check('then the read-back', o.recap === true && has(o.say, 'Name: Maria Lopez.') && has(o.say, 'Phone: 973-555-0142.') && has(o.say, 'Address: 14 Elm Street, Montclair, New Jersey 07042.'), true);
+    check('then the read-back', o.recap === true && has(o.say, 'Name: Maria Lopez.') && has(o.say, 'Phone: 973-555-0100.') && has(o.say, 'Address: 14 Elm Street, Montclair, New Jersey 07042.'), true);
     check('issue is not doubled', has(o.say, 'System: furnace. Issue: no heat, completely out.'), true);
     o = await brain.handle("Yes, that's all correct.");
     check('yes moves to anything else', o.say, CLOSE.anything_else);
     o = await brain.handle("No, that's it, thank you.");
     check('and the goodbye ends the call', [o.say, o.end], [CLOSE.goodbye, true]);
     const d = brain.getData();
-    check('stored fields', [d.intent, d.firstName, d.lastName, d.phone, d.email, d.address, d.city, d.state, d.zip, d.availability], ['hvac_service', 'Maria', 'Lopez', '973-555-0142', 'maria@example.com', '14 Elm Street', 'Montclair', 'NJ', '07042', 'weekday mornings']);
+    check('stored fields', [d.intent, d.firstName, d.lastName, d.phone, d.email, d.address, d.city, d.state, d.zip, d.availability], ['hvac_service', 'Maria', 'Lopez', '973-555-0100', 'maria@example.com', '14 Elm Street', 'Montclair', 'NJ', '07042', 'weekday mornings']);
     check('office summary', d._brainSummary, 'Furnace: no heat; completely out; started this morning.');
     check('details confirmed', d._detailsConfirmed, true);
   }
@@ -429,7 +429,7 @@ const f = (k, v) => ({ k, v });
     check('the spelled name is stored', brain.getData().lastName, 'Iyer');
     o = await brain.handle('No, it is I, Y, A, R.');
     check('a correction right after the read-back is taken', [brain.getData().lastName, has(o.say, "that's I, Y, A, R."), has(o.say, 'phone number')], ['Iyar', true, true]);
-    o = await brain.handle('973-555-0142.');
+    o = await brain.handle('973-555-0100.');
     check('and the call carries on', has(o.say, 'email'), true);
 
     // Two words, spelled without saying "space": the space goes where it was heard.
@@ -898,7 +898,7 @@ const f = (k, v) => ({ k, v });
     let o = await brain.handle("First time calling you. My heat pump is running but not heating since yesterday.");
     check('said up front: not asked; a heat pump is not asked about fuel', [has(o.say, 'Have you used RSE'), has(o.say, 'gas, oil'), has(o.say, 'Do you know the brand')], [false, false, true]);
     o = await brain.handle('No idea, sorry.');
-    check('"no idea" is fine: the next question, not the same one', [has(o.say, 'brand'), has(o.say, 'days and times')], [false, true]);
+    check('"no idea": the examples once, not the same question', [has(o.say, 'Do you know the brand'), has(o.say, 'Some common ones are'), has(o.say, 'Does one of those sound right')], [false, true, true]);
   }
   {
     const { brain } = extrasBrain([
@@ -1035,7 +1035,7 @@ const f = (k, v) => ({ k, v });
     let o = await brain.handle('First time calling. My furnace went completely out this morning, there is no heat.');
     o = await brain.handle('Gas.');
     o = await brain.handle("I don't know the brand or how old it is.");
-    check('a plain "I don\'t know" is not pressed with examples', [has(o.say, 'common ones'), has(o.say, 'days and times')], [false, true]);
+    check('a plain "I don\'t know" gets the examples too', [has(o.say, 'Some common ones are Carrier'), o.say.endsWith('Does one of those sound right? And roughly how old is it?')], [true, true]);
   }
   console.log('\n🧪 The customer question: the answer is acknowledged, since nothing is looked up yet');
   for (const [said, read, status, line] of [
@@ -1048,6 +1048,32 @@ const f = (k, v) => ({ k, v });
     let o = await brain.handle('My heat is not working.');
     o = await brain.handle(said);
     check(`"${said}"`, [brain.getData().details.customerStatus, line ? has(o.say, line) : !has(o.say, 'team member'), o.say.endsWith('What type of system is it?')], [status, true, true]);
+  }
+  console.log('\n🧪 Tim\'s call of Dec 11 2026, 5:09 PM: the brand unknown with the age given, and "what number is that?"');
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('system_type', 'boiler'), f('symptoms', 'no heat'), f('start_time', 'yesterday'), f('severity', 'completely out'), f('customer_status', 'new')] },
+      { fields: [f('fuel_type', 'oil')] },
+      { fields: [f('system_age', '6 to 8 years')], flags: ['declined'] },
+      { fields: [], flags: ['no'] },
+      { fields: [f('availability', 'Tuesdays at 10')] },
+      { fields: [f('first_name', 'Tim'), f('last_name', 'Smith')] },
+      { fields: [], flags: ['unclear'] },
+      { fields: [], flags: ['yes'] },
+    ]);
+    let o = await brain.handle('First time calling. My boiler went completely out yesterday, there is no heat.');
+    o = await brain.handle('Oil.');
+    o = await brain.handle("I don't know what brand, but for the age, I think it's 6 to 8 years old.");
+    check('brand unknown, age given: the examples come without asking', [has(o.say, 'Some common ones are Weil-McLain, Burnham and Peerless.'), o.say.endsWith('Does one of those sound right?'), brain.getData().details.systemAge], [true, true, '6 to 8 years']);
+    o = await brain.handle('No.');
+    check('then availability', has(o.say, 'days and times'), true);
+    o = await brain.handle('Tuesdays at 10.');
+    o = await brain.handle('Tim Smith.');
+    check('the phone question', has(o.say, "the one you're calling from"), true);
+    o = await brain.handle('What number is that? Can you read it to me?');
+    check('asked which number: Ava reads it', o.say, "You're calling from 973-555-0100. Is that the best number, or is there a different one?");
+    o = await brain.handle('Yes.');
+    check('a yes takes it', [brain.getData().phone, has(o.say, 'email')], ['973-555-0100', true]);
   }
   check('Ava never names herself in a reply', [
     firstPerson("I'm sorry. Ava can't give brand examples."), firstPerson("Ava doesn't have that information, but the team can confirm it."),

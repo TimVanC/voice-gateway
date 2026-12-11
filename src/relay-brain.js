@@ -254,6 +254,8 @@ const SLOT_FIELDS = {
 const CUSTOMER_NOTED = 'Okay, noted for when a team member gets back to you.';
 const CUSTOMER_UNSURE = 'No problem. A team member can confirm that when they get back to you.';
 const NOT_SURE = /\b(not (too |so |really |quite |a hundred percent |100% )?(sure|certain)|unsure|(don'?t|do not|can'?t|cannot) (know|remember|recall)|no idea|no clue|maybe|might have|may have|i think so|i believe so|possibly|probably)\b/i;
+// The caller wants to hear the number the call is coming from.
+const WHICH_NUMBER = /\b((what|which)('?s| is| was)? (the |that |my |this )?number|(what|which) number|(what|which) one is (that|it)|(read|say|tell|give) (me |it |that |the |my )*(number|back)|read (it|that) (to me|back|out)|what (number )?(do|did) you (have|see|show)|number (do|did) you (have|see|show))\b/i;
 const ASK_ONCE = new Set(['fuel', 'equipment', 'generator_details', 'customer_status', 'caller_role', 'brand_check']);
 // The caller asks for brand examples, or wonders aloud what the brand could be.
 const WANTS_BRANDS = /\b(examples?|like what|such as|popular|common|options|which ones|give me (some|a few|any)|name (some|a few|any)|what (are|kinds?|sorts?|types?|brands?|makes?)|(what|which) (the |it |that )?(brand |make )?(could|might|would) (it )?be|brands? (are there|do you|would|could|might))\b/i;
@@ -585,6 +587,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   let firstNameSpelled = false; // the first name was written the way the caller spelled it in the email
   let spellFixTurn = -1; // the caller turn at which the spelling was read back (the next turn may correct it)
   let outOfScopeTurns = 0;
+  let callerIdRead = false; // Ava read the caller's own number aloud at their request
   let brandExamplesGiven = false; // Ava listed common brands and is waiting to hear whether one of them is it
   let systemHelpAsked = false; // the caller did not know the system type and was asked one helping question
   let systemHelpRepeated = false; // ... and it was said again because the caller asked a question or talked over it
@@ -1556,6 +1559,11 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       if (number) { if (!phoneGiven) { data.phone = number; } return finish(`No problem. I'll have the team call you back at ${phoneGiven ? number : "the number you're calling from"}. Thanks for calling RSE Energy.`, 'callback_requested'); }
       return finish("No problem. I'll let the team know you called. Thanks for calling RSE Energy.", 'callback_requested');
     }
+    // "What number do you have?" at the phone question (Tim's call of Dec 11 2026): Ava reads the number the call came from and asks again.
+    if (stage === 'intake' && lastSlot === 'phone' && !phoneGiven && normalizePhone(callerNumber) && WHICH_NUMBER.test(lower)) {
+      callerIdRead = true;
+      return say(`You're calling from ${normalizePhone(callerNumber)}. Is that the best number, or is there a different one?`);
+    }
     if (has('cancel') && /\b(never ?mind|cancel|forget (it|about it)|no longer|don'?t need|do not need|not needed|working (now|again)|got it (working|going|fixed)|fixed it|figured it out|came back on|all set now|it'?s fine now)\b/i.test(lower)) {
       apply(turn.fields, t, pendingKey);
       outcome = 'cancelled';
@@ -1607,7 +1615,10 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       // (A note the model filed about the question is not an answer: "Are boilers usually one type?" was passed over, Tim's call of Dec 11 2026.)
       // "I'm not too sure what the brand could be, but it's six years old" (Tim's call 2836): the age is kept and the
       // examples are still given, followed by one short question.
-      if ((key === 'equipment' || key === 'generator_details') && !d.brandPreference && !brandExamplesGiven && WANTS_BRANDS.test(lower)) {
+      // ("I don't know what brand, but it's 6 to 8 years old", Tim's call of Dec 11 2026, 5:09 PM: he wanted the examples
+      // without having to ask, so any answer that leaves the brand unknown gets them once. A question about something else is answered first.)
+      const otherQuestion = !WANTS_BRANDS.test(lower) && (ASKS_SOMETHING.test(t.trim()) || t.split(/[.!?]\s+/).some((x) => ASKS_SOMETHING.test(x.trim())));
+      if ((key === 'equipment' || key === 'generator_details') && !d.brandPreference && !brandExamplesGiven && !otherQuestion) {
         brandExamplesGiven = true;
         extraHelp = brandHelp(data.intent === INTENT_TYPES.GENERATOR ? 'generator' : d.systemType);
         declined.add(key);
