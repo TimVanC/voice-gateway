@@ -48,6 +48,7 @@ const FIELD_KEYS = [
   'system_type', 'system_age', 'symptoms', 'start_time', 'severity',
   'generator_type', 'generator_issue', 'property_type', 'brand', 'project_type',
   'coverage_type', 'system_count', 'rse_contact', 'help_needed', 'company', 'note',
+  'fuel_type', 'generator_size', 'customer_status', 'caller_role',
 ];
 const FLAGS = [
   'yes', 'no', 'declined', 'no_email', 'use_caller_id', 'routine_maintenance',
@@ -97,6 +98,10 @@ List every fact the caller stated in THIS turn, including facts Ava did not ask 
 - coverage_type: monthly | yearly, only if they said which. system_count: how many systems or units, as a short phrase ("2 AC units")
 - rse_contact: who at RSE they have dealt with. help_needed: what they need on an existing project, or the request itself when it fits no other key, in a few words.
 - company: the caller's business name, if they gave one
+- fuel_type: what the heating system or generator runs on, only if they said it: gas | oil | propane | electric ("natural gas" is gas)
+- generator_size: the size of a generator as they said it ("22 kilowatt", "whole house")
+- customer_status: new (never used RSE, first time calling) | existing (RSE has worked for them before, or installed the system) | plan member (they have a maintenance plan or membership with RSE)
+- caller_role: owner | tenant | landlord | property manager, only if they said it ("I rent" is tenant, "it's my rental property" is landlord)
 - note: a fact about the job or about reaching the caller that the office should know and that fits nowhere above ("calling for his mother, she is home all day", "third breakdown this summer", "kids in the house", "also wants the generator serviced", "oil smell at start-up", "replacing a 30 year old furnace"). One note per item, each a short phrase. Never small talk, never that they have no email, never a repeat of a field.
 
 ## flags
@@ -239,7 +244,39 @@ const SLOT_FIELDS = {
   system_type: ['system_type', 'system_age'], symptoms: ['symptoms', 'severity', 'start_time'], start_time: ['start_time'], severity: ['severity'],
   generator_type: ['generator_type'], generator_issue: ['generator_issue'], property_type: ['property_type'], brand: ['brand'],
   project_type: ['project_type'], coverage_type: ['coverage_type'], system_count: ['system_count'], rse_contact: ['rse_contact'], help_needed: ['help_needed'],
+  fuel: ['fuel_type'], equipment: ['brand', 'system_age'], generator_details: ['brand', 'generator_size', 'fuel_type'], customer_status: ['customer_status'], caller_role: ['caller_role'],
 };
+// Good-to-know questions (Tim, Dec 11 2026): asked once, and whatever the caller says the call moves on.
+// "No idea" is a fine answer, and nobody is asked twice for the brand of their boiler.
+const ASK_ONCE = new Set(['fuel', 'equipment', 'generator_details', 'customer_status', 'caller_role']);
+const EXTRA_Q = {
+  fuel: 'Is it gas, oil, or propane?',
+  equipment: 'Do you know the brand, and roughly how old it is?',
+  generator_details: 'Do you know the brand and size of the generator?',
+  customer_status: 'Have you used RSE before, or do you have a maintenance plan with us?',
+  customer_status_plan: 'Have you used RSE before?',
+  caller_role: 'And are you the owner there, a tenant, or a property manager?',
+};
+const FUEL_WORDS = [['propane', /\b(propane|lp gas|l\.?p\.?)\b/i], ['oil', /\boil\b/i], ['electric', /\b(electric|electricity)\b/i], ['gas', /\b(gas|natural gas)\b/i]];
+const ROLE_WORDS = [['property manager', /\b((property|building|facilit\w*|office|maintenance) manag\w*|manage (the|this|that) (property|building|place)|super(intendent)?)\b/i], ['landlord', /\b(i'?m the landlord|my rental|rental property|i rent it out|my tenants?)\b/i], ['tenant', /\b(tenant|renter|renting|i rent|we rent|my landlord|our landlord)\b/i], ['owner', /\b(owner|homeowner|i own|we own|my (own )?(house|home)|it'?s mine|ours)\b/i]];
+/** The role the caller claims; "I'm not the owner, my mother is" claims none (it goes to the office as a note). */
+function roleIn(lower) {
+  const own = String(lower || '').replace(/\b(not|isn'?t|aren'?t|don'?t|doesn'?t|neither)\b[^.,;?!]{0,20}\b(owner|own|tenant|renter|rent|landlord|manager)\b/g, ' ').replace(/\b(my|our|his|her|their) (mother|mom|father|dad|parents?|son|daughter|brother|sister|friend|neighbou?r|boss|wife|husband|partner|grand\w+|aunt|uncle)\b[^.,;?!]{0,30}/g, ' ');
+  const hit = ROLE_WORDS.find(([, re]) => re.test(own));
+  return hit ? hit[0] : null;
+}
+/** What a pattern can read of an answer to one of the ask-once questions, when the model filed nothing. */
+function extraAnswer(slot, lower, { yes = false, no = false } = {}) {
+  const pick = (table) => { const hit = table.find(([, re]) => re.test(lower)); return hit ? hit[0] : null; };
+  if (slot === 'fuel') return pick(FUEL_WORDS);
+  if (slot === 'caller_role') return roleIn(lower);
+  if (slot === 'customer_status') {
+    if (/\b(plan|member\w*|contract|agreement)\b/.test(lower) && !/\b(no|not|don'?t|never)\b[^.?!]{0,25}\b(plan|member\w*|contract|agreement)\b/.test(lower)) return 'plan member';
+    if (/\b(first time|never|new customer|haven'?t|have not|not yet)\b/.test(lower) || (no && !yes) || /^(no|nope|nah)\b/.test(lower.trim())) return 'new';
+    if (yes || /^(yes|yeah|yep|yup|i have|we have|i did|we did)\b/.test(lower.trim()) ||/\b(you (guys |all )?(installed|put (it|this|that) in|serviced|came|were here|did)|used you|existing customer|been (a|your) customer|before|years)\b/.test(lower)) return 'existing';
+  }
+  return null;
+}
 const REASK = {
   street: "I'll need the house number and street name. What's the address?",
   name: 'Sorry, could I get your first and last name?',
@@ -446,7 +483,7 @@ function grounding(transcript) {
 }
 
 // ---------------------------------------------------------------------------
-function createRelayBrain({ extractor, callerNumber = null, log = console.log, safetyQuestion = process.env.RELAY_SAFETY_QUESTION === 'on', contactFirst = process.env.RELAY_CONTACT_FIRST === 'on' } = {}) {
+function createRelayBrain({ extractor, callerNumber = null, log = console.log, safetyQuestion = process.env.RELAY_SAFETY_QUESTION === 'on', contactFirst = process.env.RELAY_CONTACT_FIRST === 'on', extras = process.env.RELAY_EXTRA_QUESTIONS !== 'off' } = {}) {
   const data = {
     intent: null, isSafetyRisk: false,
     firstName: null, lastName: null, phone: null, email: null,
@@ -459,6 +496,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       generatorType: null, generatorIssue: null, propertyType: null, brandPreference: null,
       coverageType: null, systemCount: null, energyProgramInterestType: null,
       site: null, rseContact: null, helpNeeded: null, issueDescription: null,
+      fuelType: null, generatorSize: null, customerStatus: null, callerRole: null,
     },
     // Brain-only (the Sheet row builder trusts these fields as already clean when _brain is set).
     _brain: true, _brainSummary: null, unit: null, phoneExt: null, company: null, outOfScopeTopic: null,
@@ -567,6 +605,8 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     // The problem first, then who is calling (Tim, Dec 8 2026): the caller rang about the problem, so
     // Ava goes straight into it and takes the name, number, email and address at the end.
     if (contactFirst) contact();
+    const knownSystem = d.systemType && d.systemType !== 'unknown' ? d.systemType : '';
+    const jobCall = [INTENT_TYPES.HVAC_SERVICE, INTENT_TYPES.HVAC_INSTALLATION, INTENT_TYPES.GENERATOR].includes(data.intent);
     switch (data.intent) {
       case INTENT_TYPES.HVAC_SERVICE:
         want('system_type', DETAILS.hvac_service.system_type, !d.systemType);
@@ -574,6 +614,11 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
           want('symptoms', DETAILS.hvac_service.symptoms, !d.symptoms);
           want('start_time', DETAILS.hvac_service.start_time, !d.startTime);
           want('severity', DETAILS.hvac_service.severity, !severityKnown());
+        }
+        // Only what burns fuel is asked what it burns; a caller who could not name the system is not asked its brand.
+        if (extras) {
+          want('fuel', EXTRA_Q.fuel, !d.fuelType && /\b(furnace|boiler|heating system|heater)\b/.test(knownSystem) && !/water heater/.test(knownSystem));
+          want('equipment', EXTRA_Q.equipment, !d.brandPreference && !d.systemAge && Boolean(knownSystem) && !/thermostat/.test(knownSystem));
         }
         break;
       case INTENT_TYPES.HVAC_INSTALLATION:
@@ -588,6 +633,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
           want('brand', DETAILS.generator.new_brand, !d.brandPreference);
         } else if (d.generatorType === 'existing') {
           want('generator_issue', DETAILS.generator.existing_issue, !d.generatorIssue);
+          if (extras) want('generator_details', EXTRA_Q.generator_details, !d.brandPreference && !d.generatorSize);
         }
         break;
       case INTENT_TYPES.MEMBERSHIP:
@@ -604,12 +650,18 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       default:
         want('help_needed', 'What can the team help you with?', !d.helpNeeded && !d.issueDescription);
     }
+    // Whether RSE knows them already: after the problem, before the contact details.
+    if (extras && (jobCall || data.intent === INTENT_TYPES.MEMBERSHIP)) {
+      want('customer_status', data.intent === INTENT_TYPES.MEMBERSHIP ? EXTRA_Q.customer_status_plan : EXTRA_Q.customer_status, !d.customerStatus);
+    }
     if (!contactFirst) { want('availability', AVAILABILITY.ask, !data.availability); contact(); }
     want('street', data.intent === INTENT_TYPES.EXISTING_PROJECT ? "What's the address of the job?" : ADDRESS.ask, !data.address && !message);
     if (data.address) {
       want('city', 'And what town is that in?', !data.city);
       want('zip', 'And the zip code?', !data.zip);
     }
+    // Whose place it is, once the address is on file (a tenant's landlord may have to approve the work).
+    if (extras && jobCall) want('caller_role', EXTRA_Q.caller_role, !d.callerRole);
     if (contactFirst) want('availability', AVAILABILITY.ask, !data.availability);
     return list;
   }
@@ -657,6 +709,10 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       case 'generator_type': return /new/i.test(v) ? /\b(new|install\w*|getting|buy|purchase|quote|interested|looking (for|to|into))\b/.test(lower) : /\b(my|our|existing|have a|didn'?t|won'?t|not|isn'?t|servic\w*|repair\w*|maint\w*|fault|error)\b/.test(lower);
       case 'availability': case 'symptoms': case 'start_time': case 'generator_issue': case 'help_needed': case 'rse_contact': case 'system_count': case 'brand': case 'note': case 'company':
         return g.text(v);
+      case 'fuel_type': { const fw = FUEL_WORDS.find(([name]) => name === String(v).toLowerCase()); return Boolean(fw) && fw[1].test(lower); }
+      case 'generator_size': return g.number(v) && (digitsOf(v) ? true : g.text(v));
+      case 'customer_status': return Boolean(extraAnswer('customer_status', lower));
+      case 'caller_role': return roleIn(lower) === String(v).toLowerCase().replace(/_/g, ' ').replace(/^home ?owner$/, 'owner');
       default: return true;
     }
   }
@@ -680,7 +736,9 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
         if (k === 'system_type' && /^unknown$/i.test(v) && pendingKey === 'system_type') { d.systemType = d.systemType || 'unknown'; d.systemTypeUncertain = true; }
         continue;
       }
-      if (!solicited.includes(k) && !isGrounded(k, v, g)) { log(`🧹 Not in the caller's words, dropped: ${k}=${v}`); continue; }
+      // The fuel, the caller's role and whether they are a customer must be in the caller's words even when asked for:
+      // the model wrote "gas" for a caller who answered "Uh huh" (simulated caller, Dec 11 2026).
+      if ((!solicited.includes(k) || ['fuel_type', 'caller_role', 'customer_status'].includes(k)) && !isGrounded(k, v, g)) { log(`🧹 Not in the caller's words, dropped: ${k}=${v}`); continue; }
       switch (k) {
         case 'intent': {
           let intent = v.toLowerCase().replace(/[\s-]+/g, '_');
@@ -817,6 +875,10 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
         case 'rse_contact': set('issue', d, 'rseContact', noDot(v)); break;
         case 'help_needed': set('issue', d, 'helpNeeded', noDot(v)); break;
         case 'company': data.company = noDot(v); break;
+        case 'fuel_type': { const fuel = noDot(v).toLowerCase().replace(/^natural /, ''); if (/^(gas|oil|propane|electric)$/.test(fuel)) set('system', d, 'fuelType', fuel); break; }
+        case 'generator_size': set('system', d, 'generatorSize', noDot(v).toLowerCase()); break;
+        case 'customer_status': { const cs = noDot(v).toLowerCase().replace(/_/g, ' '); if (/^(new|existing|plan member)$/.test(cs)) set('customer', d, 'customerStatus', cs); break; }
+        case 'caller_role': { const role = noDot(v).toLowerCase().replace(/_/g, ' ').replace(/^home ?owner$/, 'owner'); if (/^(owner|tenant|landlord|property manager)$/.test(role)) set('customer', d, 'callerRole', role); break; }
         case 'note': {
           const n = noDot(v);
           if (!n || /e-?mail/i.test(n) || /^(none|no|n\/a|nothing|yes|okay)$/i.test(n)) break;
@@ -873,7 +935,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   // ----- reading a turn -------------------------------------------------------
   const lettersOnly = (t) => t.replace(/[^a-z']+/gi, ' ').trim();
   /** Is Ava waiting for a yes or a no (so "yeah" and "sure" are answers, not thinking noises)? */
-  const yesNoPending = () => stage !== 'intake' || lastSlot === 'safety' || pendingTransferOffer || /(right|correct)\?\s*$/i.test(lastQuestion);
+  const yesNoPending = () => stage !== 'intake' || lastSlot === 'safety' || lastSlot === 'customer_status' || pendingTransferOffer || /(right|correct)\?\s*$/i.test(lastQuestion);
   /** "The one you're calling from, or a different one?" is waiting for its answer ("yeah" is an answer here too). */
   const phoneChoicePending = () => stage === 'intake' && lastSlot === 'phone' && lastQuestion === CALLER_INFO.phone_caller_id;
 
@@ -959,6 +1021,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     put('generator_type', d.generatorType); put('generator_issue', d.generatorIssue); put('property_type', d.propertyType); put('brand', d.brandPreference);
     put('project_type', d.projectType); put('coverage_type', d.coverageType); put('system_count', d.systemCount);
     put('rse_contact', d.rseContact); put('help_needed', d.helpNeeded);
+    put('fuel_type', d.fuelType); put('generator_size', d.generatorSize); put('customer_status', d.customerStatus); put('caller_role', d.callerRole);
     if (notes.length) o.notes = notes;
     return o;
   }
@@ -1415,7 +1478,10 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     const salesWords = /\b(marketing|seo|search engine|google (business )?listing|business listing|advertis\w*|your website|web design|decision maker|business owner|owner of the business|speak (to|with) the owner about|merchant services|credit card processing|business (loan|funding)|extended warranty|warranty specialist|this is an important message|final notice|press (one|two|1|2|\d) to|special offer|limited time)\b/i.test(lower);
     if (has('wrong_number') && /\b(wrong number|wrong place|misdial|mis-dial|didn'?t mean to call|meant to (call|dial)|wrong business|sorry,? wrong)\b/i.test(lower)) { outcome = 'wrong_number'; return finish('No problem. Have a good one.', 'wrong_number'); }
     if (salesWords && !IN_SCOPE.has(data.intent) && callerTurns <= 4) { apply(turn.fields, t, pendingKey); outcome = 'sales_call'; return finish('Sorry, this line is for customer service only. Have a good day.', 'sales_call'); }
-    if ((detectRealPersonRequest(t, getState()) && !has('asks_if_human') && !has('sales_call')) || (has('wants_human') && personWords && !has('asks_if_human'))) { apply(turn.fields, t, pendingKey); assist(lower); return transfer('asked'); }
+    // "Owner." / "I'm the property manager." answers Ava's own question; it is not a request for the owner or a manager
+    // (a simulated one-word caller was transferred for saying "Owner.", Dec 11 2026).
+    const roleAnswer = stage === 'intake' && lastSlot === 'caller_role' && !/\b(speak|talk|transfer|connect|put me|get me|let me|want|need|can i|could i|real|live)\b/.test(lower);
+    if (!roleAnswer && ((detectRealPersonRequest(t, getState()) && !has('asks_if_human') && !has('sales_call')) || (has('wants_human') && personWords && !has('asks_if_human')))) { apply(turn.fields, t, pendingKey); assist(lower); return transfer('asked'); }
     const englishWords = (lower.match(/\b(the|is|it|it's|my|not|and|to|i|i'm|a|no|yes|have|need|working|can|you|hi|hello)\b/g) || []).length;
     if (has('not_english') && !englishOfferMade && englishWords < 3) {
       englishOfferMade = true;
@@ -1464,6 +1530,21 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       if (fn) { notes.push('first name was heard as ' + data.firstName + '; written the way it was spelled in the email'); data.firstName = fn; firstNameSpelled = true; }
     }
     if (has('routine_maintenance') && !PROBLEM.test(lower)) routine = true;
+    // An ask-once question: a pattern reads what the model did not file, and any answer at all moves the call on.
+    if (stage === 'intake' && before && ASK_ONCE.has(before.key) && lastSlot === before.key && !has('asks_repeat') && !has('hold_on') && !has('greeting_only') && !overlap) {
+      const key = before.key;
+      const d = data.details;
+      const read = extraAnswer(key, lower, { yes: has('yes'), no: has('no') });
+      if (read && key === 'fuel' && !d.fuelType) { d.fuelType = read; changed.push('system'); }
+      // "Yes, we've used you before, and we have the plan": the plan is the stronger answer.
+      if (read && key === 'customer_status' && (!d.customerStatus || (read === 'plan member' && d.customerStatus !== read))) { d.customerStatus = read; changed.push('customer'); }
+      if (read && key === 'caller_role' && !d.callerRole) { d.callerRole = read; changed.push('customer'); }
+      // "I'm not the owner, my mother is": none of the three, so the office gets the caller's own words.
+      if (key === 'caller_role' && !d.callerRole && !has('declined') && !has('unclear') && lettersOnly(lower).split(/\s+/).length >= 3 && !ASKS_SOMETHING.test(t.trim())) notes.push(`asked owner or tenant, the caller said: "${t.slice(0, 100)}"`);
+      // A question back ("why do you ask?") is answered and the question asked once more; anything else is an answer.
+      const askedBack = ASKS_SOMETHING.test(t.trim()) && !changed.length && (attempts[key] || 0) < 1;
+      if (askedBack) attempts[key] = 1; else declined.add(key);
+    }
     assist(lower, extractFailures > 0);
     // Billing, a job inquiry, a vendor: no call type fits, so Ava takes a message (name, number, what it is about).
     if (!data.intent && data.details.helpNeeded && stage === 'intake' && !intentGivenUp) { intentGivenUp = true; messageIntro = true; }
@@ -1851,6 +1932,12 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
         base = d.helpNeeded || d.issueDescription ? `Caller request: ${d.helpNeeded || d.issueDescription}.` : 'No request captured.';
     }
     const extra = [];
+    // The good-to-know answers, for the office only (they are not read back to the caller).
+    const equip = [d.fuelType ? `fuel ${d.fuelType}` : null, d.generatorSize ? `size ${d.generatorSize}` : null,
+      d.brandPreference && (data.intent === INTENT_TYPES.HVAC_SERVICE) ? `brand ${d.brandPreference}` : null].filter(Boolean);
+    if (equip.length) extra.push(`${cap(equip.join(', '))}.`);
+    const who = [d.customerStatus === 'plan member' ? 'on a maintenance plan (to confirm)' : d.customerStatus === 'existing' ? 'existing customer' : d.customerStatus === 'new' ? 'new customer' : null, d.callerRole].filter(Boolean);
+    if (who.length) extra.push(`Caller: ${who.join(', ')}.`);
     if (data.company) extra.push(`Business: ${data.company}.`);
     if (data.phoneExt) extra.push(`Phone extension ${data.phoneExt}.`);
     if (notes.length) extra.push(`Notes: ${notes.join('; ')}.`);

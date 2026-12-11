@@ -25,7 +25,9 @@ const has = (text, part) => String(text || '').includes(part);
 function brainWith(reads, callerNumber = '+19735550100', opts = { safetyQuestion: true, contactFirst: true }) {
   let i = 0;
   const extractor = { name: 'scripted', extract: async () => { const r = reads[i++]; if (!r) throw new Error('no scripted read left'); if (r instanceof Error) throw r; return { fields: [], flags: [], reply: '', ...r }; } };
-  const brain = createRelayBrain({ extractor, callerNumber, log: () => {}, ...opts });
+  // The good-to-know questions (fuel, brand, customer, owner) are off here unless a block asks for them:
+  // the checks written before Dec 11 2026 script every model read in order.
+  const brain = createRelayBrain({ extractor, callerNumber, log: () => {}, extras: false, ...opts });
   return { brain, used: () => i };
 }
 const liveBrain = (reads) => brainWith(reads, '+19735550100', { safetyQuestion: false, contactFirst: false });
@@ -841,6 +843,126 @@ const f = (k, v) => ({ k, v });
   check('the caller\'s letter is read', [pickLetter('v as in victor', 'v', 'b'), pickLetter("it's a b, like boy", 'v', 'b'), pickLetter('the first one', 'v', 'b'), pickLetter('yes', 'v', 'b'), pickLetter('it should be v', 'v', 'b')], ['v', 'b', 'v', null, 'v']);
   check('an email built from the name is said in pieces', [emailForSpeech('timvancau@gmail.com', ['Timothy', 'Van Cauwenberge']), emailForSpeech('maria.lopez@example.com', ['Maria', 'Lopez']), emailForSpeech('coolcat88@aol.com', ['Maria', 'Lopez'])], ['tim van cau at gmail dot com', 'maria dot lopez at example dot com', 'coolcat88 at aol dot com']);
   check('the word said before a spelled email is not part of it', spelledEmailIn('Uh, that would be ten ten Caldwell, t i m b a n c a u. at Gmail dot com.'), 'timbancau@gmail.com');
+
+  console.log('\n🧪 Good-to-know questions: fuel, brand and age, customer, owner or tenant (each asked once)');
+  const extrasBrain = (reads) => brainWith(reads, '+19735550100', { safetyQuestion: false, contactFirst: false, extras: true });
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'this morning'), f('severity', 'completely out')] },
+      { fields: [f('fuel_type', 'oil')] },
+      { fields: [f('brand', 'Weil-McLain'), f('system_age', 'about 15 years')] },
+      { fields: [], flags: ['yes'] },
+      { fields: [f('availability', 'weekday mornings')] },
+      { fields: [f('email', 'maria@example.com')] },
+      { fields: [f('street', '14 Elm Street'), f('city', 'Montclair'), f('state', 'NJ'), f('zip', '07042')] },
+      { fields: [] },
+    ]);
+    let o = await brain.handle('My furnace went completely out this morning, there is no heat.');
+    check('a furnace is asked what it burns', o.say.endsWith('Is it gas, oil, or propane?'), true);
+    o = await brain.handle("It's oil.");
+    check('then the brand and age, in one question', has(o.say, 'Do you know the brand, and roughly how old it is?'), true);
+    o = await brain.handle("It's a Weil-McLain, about fifteen years old.");
+    check('then whether RSE knows them', has(o.say, 'Have you used RSE before, or do you have a maintenance plan with us?'), true);
+    o = await brain.handle('Yeah, you guys installed it.');
+    check('then availability', has(o.say, 'days and times'), true);
+    o = await brain.handle('Weekday mornings.');
+    o = await brain.handle('Maria Lopez.');
+    o = await brain.handle("The one I'm calling from.");
+    o = await brain.handle('maria at example dot com');
+    check('then the address', has(o.say, 'service address'), true);
+    o = await brain.handle('14 Elm Street, Montclair, New Jersey, 07042.');
+    check('after the address: owner, tenant or manager', has(o.say, 'are you the owner there, a tenant, or a property manager?'), true);
+    o = await brain.handle("I'm renting.");
+    check('then the read-back, which does not repeat the extra answers', [o.recap, has(o.say, 'oil'), has(o.say, 'tenant')], [true, false, false]);
+    const d = brain.getData();
+    check('stored for the office', [d.details.fuelType, d.details.brandPreference, d.details.systemAge, d.details.customerStatus, d.details.callerRole], ['oil', 'Weil-McLain', 'about 15 years', 'existing', 'tenant']);
+    check('and in the office summary', [has(d.situationSummary, 'Fuel oil, brand Weil-McLain.'), has(d.situationSummary, 'Caller: existing customer, tenant.')], [true, true]);
+  }
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('system_type', 'heat pump'), f('symptoms', 'not heating'), f('start_time', 'yesterday'), f('severity', 'still running')] },
+      { fields: [], flags: ['declined'] },
+      { fields: [], flags: ['no'] },
+      { fields: [], flags: ['unclear'] },
+    ]);
+    let o = await brain.handle('My heat pump is running but not heating since yesterday.');
+    check('a heat pump is not asked about fuel', [has(o.say, 'gas, oil'), has(o.say, 'Do you know the brand')], [false, true]);
+    o = await brain.handle('No idea, sorry.');
+    check('"no idea" is fine: the next question, not the same one', [has(o.say, 'brand'), has(o.say, 'Have you used RSE before')], [false, true]);
+    o = await brain.handle('No, first time.');
+    check('a new customer', [brain.getData().details.customerStatus, has(o.say, 'days and times')], ['new', true]);
+  }
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('system_type', 'boiler'), f('symptoms', 'loud banging'), f('start_time', 'last night'), f('severity', 'still running'), f('caller_role', 'tenant'), f('fuel_type', 'gas')] },
+      { fields: [] },
+      { fields: [f('customer_status', 'plan member')] },
+    ]);
+    let o = await brain.handle("I'm a tenant, the gas boiler has been banging loudly since last night but it's still running.");
+    check('fuel said up front is not asked for', [has(o.say, 'gas, oil'), has(o.say, 'Do you know the brand')], [false, true]);
+    o = await brain.handle('Mmm, what was the question about?');
+    o = await brain.handle('We have the Home Comfort Plan.');
+    check('a plan member, and a tenant who said so is never asked', [brain.getData().details.customerStatus, brain.getData().details.callerRole], ['plan member', 'tenant']);
+    check('the summary says the plan is to confirm', has(brain.getData().situationSummary, 'on a maintenance plan (to confirm), tenant'), true);
+  }
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'generator'), f('generator_type', 'existing'), f('generator_issue', "won't start")] },
+      { fields: [f('brand', 'Generac'), f('generator_size', '22 kilowatt')] },
+    ]);
+    let o = await brain.handle("My generator won't start.");
+    check('an existing generator: brand and size', has(o.say, 'Do you know the brand and size of the generator?'), true);
+    o = await brain.handle("It's a 22 kilowatt Generac.");
+    const d = brain.getData();
+    check('stored, then the customer question', [d.details.brandPreference, d.details.generatorSize, has(o.say, 'Have you used RSE before')], ['Generac', '22 kilowatt', true]);
+    check('generator summary', has(d.situationSummary, 'Existing generator (Generac)') && has(d.situationSummary, 'Size 22 kilowatt.'), true);
+  }
+  {
+    const { brain } = extrasBrain([{ fields: [f('intent', 'membership')] }, { fields: [f('fuel_type', 'oil'), f('caller_role', 'owner'), f('customer_status', 'existing')] }]);
+    let o = await brain.handle("I'd like to ask about your maintenance plans.");
+    o = await brain.handle('Monthly, I guess.');
+    check('answers the caller never gave are not stored', [brain.getData().details.fuelType, brain.getData().details.callerRole, brain.getData().details.customerStatus], [null, null, null]);
+  }
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('system_type', 'heat pump'), f('symptoms', 'stopped working'), f('start_time', 'yesterday'), f('severity', 'completely out'), f('brand', 'Carrier'), f('street', '14 Elm Street'), f('city', 'Montclair'), f('zip', '07042'), f('availability', 'weekday mornings'), f('customer_status', 'new')] },
+      { fields: [], flags: ['no_email'] },
+      { fields: [], flags: ['wants_human'] },
+    ]);
+    let o = await brain.handle("My Carrier heat pump stopped working yesterday, it's completely out, I'm at 14 Elm Street in Montclair 07042, weekday mornings work, and I'm a new customer.");
+    o = await brain.handle('Maria Lopez.');
+    o = await brain.handle("The one I'm calling from.");
+    o = await brain.handle('No email.');
+    check('everything else given: only the owner question is left', has(o.say, 'are you the owner there'), true);
+    o = await brain.handle('Owner.');
+    check('"Owner." is an answer, not a request for the owner', [o.transfer || false, o.recap, brain.getData().details.callerRole], [false, true, 'owner']);
+  }
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('system_type', 'heat pump'), f('symptoms', 'stopped working'), f('start_time', 'yesterday'), f('severity', 'completely out'), f('brand', 'Carrier'), f('street', '14 Elm Street'), f('city', 'Montclair'), f('zip', '07042'), f('availability', 'weekday mornings')] },
+      { fields: [f('customer_status', 'existing')] },
+      { fields: [], flags: ['no_email'] },
+      { fields: [f('caller_role', 'tenant')] },
+    ]);
+    let o = await brain.handle("My Carrier heat pump stopped working yesterday, it's completely out, I'm at 14 Elm Street in Montclair 07042, weekday mornings work.");
+    o = await brain.handle("Yes, we've used you before, and we do have a maintenance plan.");
+    check('used RSE before AND has a plan: the plan is what the office sees', brain.getData().details.customerStatus, 'plan member');
+    o = await brain.handle('Maria Lopez.');
+    o = await brain.handle("The one I'm calling from.");
+    o = await brain.handle('No email.');
+    o = await brain.handle("I'm not the owner, my mother is the owner.");
+    const d = brain.getData();
+    check('"not the owner, my mother is": no role guessed, the words go to the office', [d.details.callerRole, d.notes.some((n) => n.includes('my mother is the owner')), o.recap], [null, true, true]);
+  }
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('system_type', 'furnace'), f('symptoms', 'no heat'), f('start_time', 'this morning'), f('severity', 'completely out')] },
+      { fields: [f('fuel_type', 'gas')], flags: ['yes'] },
+    ]);
+    let o = await brain.handle('My furnace went completely out this morning, there is no heat.');
+    o = await brain.handle('Uh huh.');
+    check('"Uh huh" to the fuel question stores no fuel, and the question is not pressed', [brain.getData().details.fuelType, has(o.say, 'gas, oil'), has(o.say, 'Do you know the brand')], [null, false, true]);
+  }
 
   console.log(failures ? `\n❌ ${failures} check(s) failed` : '\n✅ All relay-brain checks passed');
   process.exit(failures ? 1 : 0);
