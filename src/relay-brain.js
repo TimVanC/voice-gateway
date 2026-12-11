@@ -254,6 +254,46 @@ const SLOT_FIELDS = {
 const CUSTOMER_NOTED = 'Okay, noted for when a team member gets back to you.';
 const CUSTOMER_UNSURE = 'No problem. A team member can confirm that when they get back to you.';
 const NOT_SURE = /\b(not (too |so |really |quite |a hundred percent |100% )?(sure|certain)|unsure|(don'?t|do not|can'?t|cannot) (know|remember|recall)|no idea|no clue|maybe|might have|may have|i think so|i believe so|possibly|probably)\b/i;
+// Off-script lines a caller can throw at any question (curveball test, Dec 11 2026: "what do you mean?" only got the
+// question repeated, "can we skip that?" got "I didn't catch that", "I already told you" got the same question again).
+const CLARIFY = /\b(what do you mean|what does that mean|mean by that|meaning what|i (don'?t|do not) (understand|follow|get (it|that|the question))|not sure what you('re| are) asking|what are (the|my) (options|choices)|(give|tell) me (some |a few |the )?(options|choices|examples)|like what|such as what|what do (most )?(people|folks|others) (usually |normally )?(say|do|pick|put|answer))\b/i;
+const ALREADY_TOLD = /\b((already|just) (told|said|gave|answered|went over)|(told|gave) you (that |this )?(already|before|earlier)|(like|as) i (just )?said)\b/i;
+const SKIP_IT = /\b(skip (that|this|it)|can (we|i|you) skip|pass on that|next question|move on|rather not (say|answer)|prefer not to|(don'?t|do not) want to (say|answer|give))\b/i;
+const CORRECTING = /\b(change something|i need to (change|fix|correct)|i (meant|misspoke)|that'?s wrong|was wrong|not (when|what) i said|let me correct|correction)\b/i;
+// One plain sentence per question: what Ava means by it, with an example where that helps.
+const SLOT_HELP = {
+  customer_status: "I'm asking whether RSE has done work for you before, or whether you have one of our maintenance plans. If you're not sure, that's fine.",
+  symptoms: 'Just what the system is doing or not doing, like no heat, a noise, or a leak.',
+  start_time: 'Just roughly when you first noticed it, like today, a few days ago, or longer.',
+  severity: 'I mean, is it not working at all, or is it running but not doing its job?',
+  equipment: "The brand is the maker's name, usually on the front of the unit, and a rough guess at the age is fine. If you don't know, just say so.",
+  generator_details: "The brand is the maker's name on the generator, and the size is its kilowatts, like 14 or 22. If you don't know, just say so.",
+  availability: "For example, weekday mornings, afternoons, or a certain day. The team will confirm the exact time with you.",
+  name: 'Just your first and last name, so the team knows who to ask for.',
+  phone: "It's the number for the team to reach you on. I can use the one you're calling from, or take another.",
+  email: "An email address where the team can send updates. If you don't have one, just say so.",
+  street: "The address where the work is needed, with the house number and street.",
+  city: 'The town the service address is in.',
+  zip: 'The five digit ZIP code for the service address.',
+  caller_role: 'I mean, do you own the property, rent it, or manage it for someone else?',
+};
+// Why Ava asks, per question.
+const TECH_WHY = 'It helps the team know what to expect.';
+const SLOT_WHY = {
+  customer_status: 'It helps the team pull up your history before they call you.',
+  system_type: TECH_WHY, symptoms: TECH_WHY, start_time: TECH_WHY, severity: TECH_WHY, fuel: TECH_WHY, equipment: TECH_WHY, brand_check: TECH_WHY, generator_details: TECH_WHY, generator_issue: TECH_WHY, system_count: TECH_WHY,
+  availability: "It's so the team can offer you a time that works.",
+  street: "It's so the team knows where to go.", city: "It's so the team knows where to go.", zip: "It's so the team knows where to go.",
+  caller_role: 'It tells the team who to talk to about the work.',
+};
+// Questions the call can go on without. A name and a number are needed to call back.
+const SKIPPABLE = new Set(['fuel', 'equipment', 'generator_details', 'customer_status', 'caller_role', 'brand_check', 'availability', 'email', 'email_spelling', 'name_spelling', 'start_time', 'severity', 'zip', 'system_count']);
+// A question about something else entirely (price, timing, who is speaking): never an answer to the question on the table.
+const OFF_TOPIC_Q = /\b(how long|how much|cost|price|charge|fee|real person|human|robot|machine|a\.?i\.?|when (can|will|could)|how soon|come out|your hours|are you open)\b/i;
+const ORDINALS = [[/\b(first|1st)\b/, 0], [/\b(second|2nd|middle)\b/, 1], [/\b(third|3rd)\b/, 2], [/\b(fourth|4th)\b/, 3], [/\blast\b/, -1]];
+const brandNames = (system) => { const sys = String(system || '').toLowerCase(); return BRAND_EXAMPLES.find(([re]) => re.test(sys || 'x'))[1].split(/,\s*|\s+and\s+/).filter(Boolean); };
+const RECAP_PARTS = [['name', /\bname\b/], ['phone', /\b(phone|number)\b/], ['email', /\be-?mail\b/], ['address', /\b(address|street|town|city|zip)\b/], ['availability', /\b(availability|days?|times?|schedule)\b/], ['issue', /\b(issue|problem)\b/]];
+const PART_WORD = { name: 'name', phone: 'phone number', email: 'email', address: 'address', availability: 'availability', issue: 'issue' };
 // The caller wants to hear the number the call is coming from.
 const WHICH_NUMBER = /\b((what|which)('?s| is| was)? (the |that |my |this )?number|(what|which) number|(what|which) one is (that|it)|(read|say|tell|give) (me |it |that |the |my )*(number|back)|read (it|that) (to me|back|out)|what (number )?(do|did) you (have|see|show)|number (do|did) you (have|see|show))\b/i;
 const ASK_ONCE = new Set(['fuel', 'equipment', 'generator_details', 'customer_status', 'caller_role', 'brand_check']);
@@ -587,6 +627,8 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
   let firstNameSpelled = false; // the first name was written the way the caller spelled it in the email
   let spellFixTurn = -1; // the caller turn at which the spelling was read back (the next turn may correct it)
   let outOfScopeTurns = 0;
+  const helped = new Set(); // questions Ava has already explained once
+  const missedOnce = new Set(); // questions the caller said they had already answered
   let callerIdRead = false; // Ava read the caller's own number aloud at their request
   let brandExamplesGiven = false; // Ava listed common brands and is waiting to hear whether one of them is it
   let systemHelpAsked = false; // the caller did not know the system type and was asked one helping question
@@ -785,6 +827,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       // ("Propane." came through the transcriber as another word and was thrown away, call 2837: an answer of real words to the
       // fuel question is trusted to the model; only a listening noise is not.)
       const fuelAnswer = k === 'fuel_type' && pendingKey === 'fuel' && !/^\s*((uh+[- ]?huh|mm+[- ]?hm+|yeah|yes|yep|yup|ok(ay)?|sure|right|no|nope)[\s.,!]*)+$/i.test(String(transcript));
+      if (fuelAnswer && !isGrounded(k, v, g)) notes.push(`fuel taken as ${v} from: "${String(transcript).slice(0, 80)}"`);
       if ((!solicited.includes(k) || ['fuel_type', 'caller_role', 'customer_status'].includes(k)) && !fuelAnswer && !isGrounded(k, v, g)) { log(`🧹 Not in the caller's words, dropped: ${k}=${v}`); continue; }
       switch (k) {
         case 'intent': {
@@ -1564,6 +1607,70 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       callerIdRead = true;
       return say(`You're calling from ${normalizePhone(callerNumber)}. Is that the best number, or is there a different one?`);
     }
+    // "Can we skip that one?": the call goes on without it, unless it is the name or the number.
+    if (stage === 'intake' && lastSlot && lastQuestion && SKIP_IT.test(lower) && SKIPPABLE.has(lastSlot)) {
+      declined.add(lastSlot);
+      if (lastSlot === 'name_spelling') notes.push('last name was not spelled: check the spelling on the callback');
+      if (lastSlot === 'email_spelling') { emailSure = true; notes.push('email was not spelled: confirm it on the callback'); }
+      const after = plan()[0];
+      return after ? ask(after, 'No problem.') : enterRecap();
+    }
+    if (stage === 'intake' && lastQuestion && SKIP_IT.test(lower) && (lastSlot === 'name' || lastSlot === 'phone')) return say(`I do need that one so the team can reach you. ${lastQuestion}`);
+    if (stage === 'intake' && lastSlot && lastQuestion) {
+      const sysName = data.intent === INTENT_TYPES.GENERATOR ? 'generator' : data.details.systemType;
+      const moveOn = (line) => { const after = plan()[0]; return after ? ask(after, line) : enterRecap(); };
+      // The brand list: said again when asked, and "the second one" picks from it.
+      if (lastSlot === 'brand_check' && !data.details.brandPreference) {
+        const pick = ORDINALS.find(([re]) => re.test(lower));
+        const names = brandNames(sysName);
+        if (pick && /\bone\b/.test(lower)) {
+          const name = pick[1] < 0 ? names[names.length - 1] : names[pick[1]];
+          if (name) { data.details.brandPreference = name; return moveOn(`${name}, got it.`); }
+        }
+        if ((has('asks_repeat') || CLARIFY.test(lower) || /\b(again|repeat|one more time|what (were|are) (they|those)|which ones)\b/.test(lower)) && !helped.has('brand_check')) {
+          helped.add('brand_check');
+          return say(`${brandHelp(sysName)} ${lastQuestion}`);
+        }
+        if (/\b(have to|need to|would have to|gotta|got to|can'?t) (go )?(look|check|see)\b/.test(lower)) { declined.add('brand_check'); return moveOn("No problem, the team can check that."); }
+      }
+      if ((lastSlot === 'equipment' || lastSlot === 'generator_details') && /\bwhere\b[^.?!]*\b(find|look|see|is it|would|check)\b/.test(lower) && !helped.has('where')) {
+        helped.add('where');
+        return say(`The brand name is usually on the front of the unit, and there's often a label on the side with the year. ${lastQuestion}`);
+      }
+      // "Can you spell what you have?" / "What do you have so far?"
+      if (lastSlot === 'name_spelling' && data.lastName && /\b(what (do|did) you have|spell (what|it|that)|how (do|did) you (have|spell)|you spell it)\b/.test(lower)) {
+        return say(`I have ${data.lastName.toUpperCase().replace(/[^A-Z]/g, '').split('').join(', ')}. Could you spell it for me, so I get it right?`);
+      }
+      if (lastSlot === 'email_spelling' && data.email && /\b(what (do|did) you have|read (it|that)|what you have)\b/.test(lower)) {
+        return say(`I have ${spokenEmail(data.email)}. Could you spell the part before the at sign, so I get it right?`);
+      }
+      if (lastSlot === 'street' && /\b(billing|mailing)\b/.test(lower) && /\?|\bor\b/.test(lower)) return say(`The address where the work is needed. ${lastQuestion}`);
+      if (lastSlot === 'zip' && /\b(look (it|that) up|find (it|that)|do you (have|know) (it|that)|what zip do you have|you tell me)\b/.test(lower)) {
+        declined.add('zip'); notes.push('caller did not know the ZIP code');
+        return moveOn("I can't look that up from here, but that's okay, the team can.");
+      }
+      if (lastSlot === 'email' && /\btext\b/.test(lower) && !turn.fields.some((x) => x.k === 'email')) {
+        declined.add('email'); notes.push('caller would rather get a text than an email');
+        return moveOn("Sure, I'll note that you'd rather get a text.");
+      }
+      if (lastSlot === 'availability' && !data.availability && /\b(soonest|earliest|first available|as soon as (possible|you can|they can)|asap)\b/.test(lower)) {
+        data.availability = 'the soonest available';
+        return moveOn("I can't see the schedule from here, but I'll note that you'd like the soonest available.");
+      }
+    }
+    if (stage === 'intake' && lastSlot && lastQuestion && !turn.fields.length) {
+      // "What do you mean?" / "Can you give me some options?": one sentence on what is being asked, then the question again.
+      if (CLARIFY.test(lower) && !helped.has(lastSlot)) {
+        const line = lastSlot === 'fuel' ? fuelHelp(data.details.systemType) : SLOT_HELP[lastSlot];
+        const brandsWanted = (lastSlot === 'equipment' || lastSlot === 'generator_details') && WANTS_BRANDS.test(lower);
+        if (line && !brandsWanted) { helped.add(lastSlot); return say(`${line} ${lastQuestion}`); }
+      }
+      // "I already told you that.": Ava owns the miss and asks once more.
+      if (ALREADY_TOLD.test(lower) && !missedOnce.has(lastSlot) && lettersOnly(lower).split(/\s+/).length <= 10) {
+        missedOnce.add(lastSlot);
+        return say(`Sorry about that, I must have missed it. ${lastQuestion}`);
+      }
+    }
     if (has('cancel') && /\b(never ?mind|cancel|forget (it|about it)|no longer|don'?t need|do not need|not needed|working (now|again)|got it (working|going|fixed)|fixed it|figured it out|came back on|all set now|it'?s fine now)\b/i.test(lower)) {
       apply(turn.fields, t, pendingKey);
       outcome = 'cancelled';
@@ -1605,6 +1712,8 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       if (key === 'customer_status') {
         // "I'm not sure" (Tim's call of Dec 11 2026) was passed over in silence: it is written down as unsure and Ava says the team will confirm.
         if (!d.customerStatus && NOT_SURE.test(lower)) { d.customerStatus = 'unsure'; changed.push('customer'); }
+        // "I think my husband signed up for something.": neither yes nor no, so the office gets the caller's words.
+        if (!d.customerStatus && !changed.length && !has('unclear') && !ASKS_SOMETHING.test(t.trim()) && lettersOnly(lower).split(/\s+/).length >= 4) { d.customerStatus = 'unsure'; changed.push('customer'); notes.push(`asked if they have used RSE before, the caller said: "${t.slice(0, 100)}"`); }
         if (d.customerStatus === 'unsure') extraHelp = CUSTOMER_UNSURE;
         else if (d.customerStatus === 'existing' || d.customerStatus === 'plan member') extraHelp = CUSTOMER_NOTED;
       }
@@ -1626,8 +1735,12 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       const askedBack = !brandExamplesGiven && (ASKS_SOMETHING.test(t.trim()) || t.split(/[.!?]\s+/).some((x) => ASKS_SOMETHING.test(x.trim()))) && !changed.some((x) => x !== 'note') && (attempts[key] || 0) < 1;
       if (askedBack) {
         attempts[key] = 1;
-        if (key === 'fuel') extraHelp = fuelHelp(d.systemType);
-      } else declined.add(key);
+        if (key === 'fuel' && !OFF_TOPIC_Q.test(lower)) extraHelp = fuelHelp(d.systemType);
+      } else {
+        declined.add(key);
+        // "There's a tank outside.": no fuel named, but worth the technician's while.
+        if (key === 'fuel' && !d.fuelType && !has('declined') && !has('unclear') && lettersOnly(lower).split(/\s+/).length >= 3) { notes.push(`asked about fuel, the caller said: "${t.slice(0, 100)}"`); extraHelp = "Okay, I'll note that for the team."; }
+      }
     }
     assist(lower, extractFailures > 0);
     // Billing, a job inquiry, a vendor: no call type fits, so Ava takes a message (name, number, what it is about).
@@ -1656,7 +1769,10 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     // "The address is 3 Bay Avenue. Is that correct?" needs no answer of its own: the read-back is the answer.
     // The model's attempt was "I don't have a way to confirm that from here..." (phone test calls 2814, 2815).
     if (reply && stage === 'intake' && changed.length && /\b(is that|does that|that'?s|did you get that)\s*(all\s+)?(correct|right|match\w*( what you have)?|sound (right|good)|look (right|good))?[^.?!]{0,25}\?\s*$/i.test(t.trim()) && !ASKS_SOMETHING.test(t.trim().replace(/[^.?!]*\?\s*$/, ''))) reply = '';
-    if (!reply && /\b(why (do|would|does) (you|she|they) (need|want)|what (do|would) you need (that|it|my \w+) for|who('?s| is) going to see)\b/i.test(lower)) reply = "It's only so the team can reach you about your request.";
+    if (/\b(why (do|would|does) (you|she|they) (need|want|ask)|why does (that|it) matter|does (that|it) matter|what (do|would) you need (that|it|my \w+) for|who('?s| is) going to see)\b/i.test(lower)) {
+      if (stage === 'intake' && SLOT_WHY[lastSlot]) reply = SLOT_WHY[lastSlot];
+      else if (!reply) reply = "It's only so the team can reach you about your request.";
+    }
 
     if (stage === 'recap') return recapTurn(t, lower, reply, flags, changed, same, interruptedRecap);
     if (stage === 'close') return closeTurn(t, lower, reply, flags, changed);
@@ -1706,7 +1822,7 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       intakeLog('field_parse', { field: 'availability', source: 'urgent_words', value: data.availability });
     }
     // "A different one." with no number yet: ask for it, plainly.
-    if (phoneChoice && !phoneGiven && !otherNumberWanted && !has('use_caller_id') && (turn.otherNumber || has('no') || /\b(different|another|other (one|number))\b/.test(lower))) {
+    if (phoneChoice && !phoneGiven && !otherNumberWanted && !has('use_caller_id') && !OFF_TOPIC_Q.test(lower) && (turn.otherNumber || has('no') || /\b(different|another|other (one|number))\b/.test(lower))) {
       otherNumberWanted = true;
       lastQuestion = CALLER_INFO.phone_other;
       return say(`Sure. ${lastQuestion}`);
@@ -1878,6 +1994,9 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     if (!prefix) {
       if (before && before.key === 'safety' && safety === 'cleared' && lastSlot === 'safety') prefix = SAFETY.all_clear;
       else if (has('no_email') || has('declined')) prefix = 'No problem.';
+      // Said out of turn and kept: Ava says so, instead of going on as if nothing was said.
+      else if (changed.includes('email') && data.email && before && !/email/.test(before.key)) prefix = 'Got it, I have your email.';
+      else if (CORRECTING.test(lower) && changed.some((c) => c !== 'note' && c !== 'intent')) prefix = "Okay, I've updated that.";
       else prefix = ack(t, flags, before ? before.key : lastSlot, next, changed);
     }
     if (!next) return enterRecap(reply ? `${reply} ${CONFIRMATION.intro}` : undefined);
@@ -1911,6 +2030,21 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
       lastFixLine = lines;
       lastQuestion = 'Is everything else correct?';
       return say(`Got it. ${lines} ${lastQuestion}`);
+    }
+    {
+      const parts = RECAP_PARTS.filter(([, re]) => re.test(lower)).map(([k]) => k);
+      if (parts.length && !has('yes')) {
+        // "The phone number is wrong.": ask for the right one.
+        if (/\b(wrong|incorrect|not (right|correct)|isn'?t (right|correct)|mistake|messed up)\b/.test(lower)) {
+          lastQuestion = `What's the correct ${PART_WORD[parts[0]]}?`;
+          return say(`Sorry about that. ${lastQuestion}`);
+        }
+        // "Can you repeat the address part?" / "What number did you say?": that part alone, not the whole read-back.
+        if (parts[0] !== 'email' && (has('asks_repeat') || ASKS_SOMETHING.test(t.trim()) || /\b(repeat|again|read|say)\b/.test(lower))) {
+          const line = readBack(parts, { spell: true });
+          if (line) { lastQuestion = 'Is everything correct?'; return say(`${line} ${lastQuestion}`); }
+        }
+      }
     }
     if (has('asks_repeat')) return say(recapText(), { recap: true });
     if (has('yes') || has('goodbye') || (!same.length && !has('no') && isConfirmation(lower))) {
@@ -1957,6 +2091,10 @@ function createRelayBrain({ extractor, callerNumber = null, log = console.log, s
     // "That's all correct?" as a second turn ended the call without the question): ask it, do not hang up.
     if (closeTurns === 0 && !realChanges.length && !reply && has('unclear') && !has('no') && !has('goodbye') && !isNothingElse(lower)) { closeTurns++; return say(CLOSE.anything_else); }
     closeTurns++;
+    if (/\b(confirmation|receipt|copy of (this|that|it))\b/.test(lower) && /\?|\b(can|could|will|do|get|send)\b/.test(lower)) {
+      lastQuestion = 'Anything else I can help with?';
+      return say(`I'm not able to send a confirmation, but the team has your details and will be in touch. ${lastQuestion}`);
+    }
     if (realChanges.length) {
       lastQuestion = 'Anything else?';
       return say(`Got it. ${readBack(realChanges, { spell: true })} ${lastQuestion}`);

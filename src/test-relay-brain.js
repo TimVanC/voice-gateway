@@ -1075,6 +1075,38 @@ const f = (k, v) => ({ k, v });
     o = await brain.handle('Yes.');
     check('a yes takes it', [brain.getData().phone, has(o.say, 'email')], ['973-555-0100', true]);
   }
+  console.log('\n🧪 Curveballs (Dec 11 2026): off-script lines at a question are dealt with, not repeated past');
+  {
+    const { brain } = extrasBrain([
+      { fields: [f('intent', 'hvac_service'), f('system_type', 'boiler'), f('symptoms', 'no heat'), f('start_time', 'yesterday'), f('severity', 'completely out'), f('customer_status', 'new')] },
+      { fields: [], flags: ['asks_repeat'] },
+      { fields: [] },
+      { fields: [], flags: ['declined'] },
+      { fields: [] },
+      { fields: [], flags: ['unclear'] },
+      { fields: [] },
+      { fields: [f('availability', 'weekday mornings')] },
+      { fields: [f('first_name', 'Dana'), f('last_name', 'Miller')] },
+      { fields: [] },
+      { fields: [] },
+    ]);
+    let o = await brain.handle('First time calling. My boiler went completely out yesterday, there is no heat.');
+    o = await brain.handle('I do not follow, what do you mean by that?');
+    check('"what do you mean?" at the fuel question is explained', [has(o.say, 'Most boilers'), o.say.endsWith('Is it gas, oil, or propane?')], [true, true]);
+    o = await brain.handle('Can we skip that one?');
+    check('"can we skip that one?" moves on', o.say, 'No problem. Do you know the brand, and roughly how old it is?');
+    o = await brain.handle("I don't know.");
+    o = await brain.handle('Maybe the second one.');
+    check('"the second one" picks from the brand list', [brain.getData().details.brandPreference, o.say.startsWith('Burnham, got it.')], ['Burnham', true]);
+    o = await brain.handle('What do you mean?');
+    check('"what do you mean?" at availability gets an example', [has(o.say, 'For example, weekday mornings'), has(o.say, 'days and times')], [true, true]);
+    o = await brain.handle('I already told you that.');
+    check('"I already told you that" gets an apology, then the question', o.say, 'Sorry about that, I must have missed it. What days and times usually work best for you?');
+    o = await brain.handle('Weekday mornings.');
+    o = await brain.handle('Dana Miller.');
+    o = await brain.handle('Can we skip that one?');
+    check('the phone number cannot be skipped', o.say.startsWith('I do need that one so the team can reach you.'), true);
+  }
   check('Ava never names herself in a reply', [
     firstPerson("I'm sorry. Ava can't give brand examples."), firstPerson("Ava doesn't have that information, but the team can confirm it."),
     firstPerson('Sorry, Ava only takes details for the office.'), firstPerson("That's something Ava cannot do."), firstPerson("I'm Ava, an AI assistant for RSE Energy."),
